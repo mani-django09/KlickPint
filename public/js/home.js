@@ -42,6 +42,9 @@ const STRINGS = {
     chooseQ: 'Escolha a qualidade', chooseS: 'Escolha o tamanho',
     options: (n) => n + (n === 1 ? ' opção' : ' opções'),
     video: 'Vídeo', animated: 'Animado',
+    // Image/GIF quality names and tags arrive from the server in English.
+    labels: { Original: 'Original', Medium: 'Média', Image: 'Imagem' },
+    tags: { 'Full size': 'Tamanho original', Animated: 'Animado' },
     dlLabel: (l, k) => `Baixar ${l} ${k}`, copyLabel: (l) => `Copiar link direto de ${l}`, copyTitle: 'Copiar link direto',
     copied: 'Link direto copiado', copyFail: 'Não foi possível copiar. Mantenha pressionado o botão de download.',
     saved: (l) => `${l} salvo`, busy: 'Já existe um download em andamento', noLink: 'Link de download indisponível',
@@ -58,6 +61,11 @@ const STRINGS = {
   },
 };
 const T = STRINGS[(document.documentElement.lang || 'en').slice(0, 2).toLowerCase()] || STRINGS.en;
+
+// What the user sees for a quality. q.label itself stays English: it goes
+// into the download filename and the server's ?label= stats.
+const showLabel = (q) => (T.labels && T.labels[q.label]) || q.label;
+const showTag   = (t) => (T.tags && T.tags[t]) || t;
 
 function errorText(json, status) {
   const e = json && json.code && T.errors[json.code];
@@ -263,8 +271,9 @@ function render(d) {
 
   d.qualities.forEach((q, i) => {
     const kind = (q.ext || 'mp4').toUpperCase();
-    const desc = isVideo ? (SUBTITLE[q.label] || T.video) : (q.tag || (q.type === 'gif' ? T.animated : T.image));
+    const desc = isVideo ? (SUBTITLE[q.label] || T.video) : (showTag(q.tag) || (q.type === 'gif' ? T.animated : T.image));
     const sub  = [desc, kind, formatSize(q.size)].filter(Boolean).join(' · ');
+    const name = showLabel(q);
 
     const wrap = document.createElement('div');
     wrap.className = 'q-wrap';
@@ -272,9 +281,9 @@ function render(d) {
     const btn = document.createElement('button');
     btn.type = 'button';
     btn.className = 'q' + (i === 0 ? ' best' : '');
-    btn.setAttribute('aria-label', T.dlLabel(q.label, kind));
+    btn.setAttribute('aria-label', T.dlLabel(name, kind));
     btn.innerHTML =
-      `<span><span class="l">${esc(q.label)}</span>` +
+      `<span><span class="l">${esc(name)}</span>` +
       `<span class="s">${esc(sub)}</span></span>` +
       `<span class="ic" aria-hidden="true">` +
       `<svg viewBox="0 0 24 24"><path d="M12 3v13"/><path d="m7 12 5 5 5-5"/><path d="M4 21h16"/></svg>` +
@@ -284,7 +293,7 @@ function render(d) {
     const copy = document.createElement('button');
     copy.type = 'button';
     copy.className = 'q-copy';
-    copy.setAttribute('aria-label', T.copyLabel(q.label));
+    copy.setAttribute('aria-label', T.copyLabel(name));
     copy.title = T.copyTitle;
     copy.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg>';
     copy.addEventListener('click', async () => {
@@ -410,20 +419,20 @@ async function download(q, d) {
 
   progFill.classList.remove('done');
   progFill.style.width = '0%';
-  progStatus.textContent = T.downloading(q.label);
+  progStatus.textContent = T.downloading(showLabel(q));
   setPct(0);
   prog.classList.add('show');
 
   try {
     let blob;
     try {
-      blob = await streamToBlob(direct, q.label, mime);
+      blob = await streamToBlob(direct, showLabel(q), mime);
     } catch (_) {
       setPct(0);
-      blob = await streamToBlob(proxied, q.label, mime);
+      blob = await streamToBlob(proxied, showLabel(q), mime);
     }
     saveBlob(blob, filename);
-    finish(T.savedDevice, q.label);
+    finish(T.savedDevice, showLabel(q));
   } catch (_) {
     // Last resort: hand the URL to the browser's own download manager.
     // Never throws in a way that leaves `busy` stuck — the timeout below
@@ -441,7 +450,7 @@ async function download(q, d) {
     } catch (err) {
       console.error('download fallback failed', err);
     } finally {
-      setTimeout(() => finish(T.startedBrowser, q.label), 1600);
+      setTimeout(() => finish(T.startedBrowser, showLabel(q)), 1600);
     }
   }
 }
