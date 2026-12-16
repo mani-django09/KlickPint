@@ -274,7 +274,10 @@ app.use(express.json({ limit: '10kb' }));  // prevent large body attacks
 // URLs carrying identical content. Send each alias to its canonical address
 // with a 301, keeping any query string.
 const PUBLIC_DIR = path.join(__dirname, 'public');
-const EXTENSIONLESS_PAGES = new Set(['/pinterest-gif-downloader', '/pinterest-image-downloader']);
+const EXTENSIONLESS_PAGES = new Set([
+  '/pinterest-gif-downloader', '/pinterest-image-downloader',
+  '/pt/pinterest-gif-downloader', '/pt/pinterest-image-downloader',
+]);
 app.use((req, res, next) => {
   if (req.method !== 'GET' && req.method !== 'HEAD') return next();
   const p = req.path;

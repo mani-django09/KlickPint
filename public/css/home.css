@@ -182,6 +182,7 @@
   background:var(--brand);color:#fff;border-radius:var(--r-full);padding:2px 7px;
 }
 
+html[lang^="pt"] .q.best .l::after{content:'MELHOR'}
 .prog{display:none;padding:0 20px 20px}
 .prog.show{display:block}
 .prog-top{display:flex;justify-content:space-between;align-items:center;margin-bottom:9px;font-size:.82rem}

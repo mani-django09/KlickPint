@@ -14,6 +14,25 @@
   const pinFld  = $('cfPinField');
   const started = Date.now();   // the server ignores forms sent in under 3 seconds (bots)
 
+  // Messages in the page's language. Server errors arrive in English, so on a
+  // Portuguese page they are swapped for these by their code.
+  const PT = (document.documentElement.lang || '').toLowerCase().startsWith('pt');
+  const M = PT ? {
+    email  : 'Digite um e-mail válido para podermos responder.',
+    short  : 'Escreva um pouco mais para podermos ajudar (pelo menos 10 caracteres).',
+    long   : 'Sua mensagem está muito longa. Encurte e tente de novo.',
+    failed : 'Não foi possível enviar sua mensagem. Escreva para support@klickpint.online.',
+    offline: 'Não foi possível conectar ao servidor. Verifique sua internet ou escreva para support@klickpint.online.',
+    sending: 'Enviando…', send: 'Enviar mensagem',
+  } : {
+    email  : 'Please enter a valid email address so we can reply.',
+    short  : 'Please write a little more so we can help (at least 10 characters).',
+    long   : 'Your message is too long. Please shorten it and try again.',
+    failed : 'Your message could not be sent. Please email support@klickpint.online instead.',
+    offline: 'Could not reach the server. Check your connection, or email support@klickpint.online.',
+    sending: 'Sending…', send: 'Send message',
+  };
+
   // /contact.html?topic=copyright pre-selects a topic (the DMCA page links here).
   const pre = new URLSearchParams(location.search).get('topic');
   if (pre && topic.querySelector(`option[value="${CSS.escape(pre)}"]`)) topic.value = pre;
@@ -48,11 +67,11 @@
       t      : started,
     };
 
-    if (!/^[^\s@]+@[^\s@]+\.[a-z]{2,}$/i.test(data.email)) return showError('Please enter a valid email address so we can reply.', email);
-    if (data.message.length < 10) return showError('Please write a little more so we can help (at least 10 characters).', message);
+    if (!/^[^\s@]+@[^\s@]+\.[a-z]{2,}$/i.test(data.email)) return showError(M.email, email);
+    if (data.message.length < 10) return showError(M.short, message);
 
     submit.disabled = true;
-    submit.textContent = 'Sending…';
+    submit.textContent = M.sending;
     try {
       // Wait out the anti-bot minimum if someone is very quick.
       const wait = 3200 - (Date.now() - started);
@@ -66,10 +85,11 @@
       let json = {};
       try { json = await res.json(); } catch (_) {}
 
-      if (res.status === 413) return showError('Your message is too long. Please shorten it and try again.', message);
+      if (res.status === 413) return showError(M.long, message);
       if (!res.ok || !json.success) {
         const field = json.code === 'BAD_EMAIL' ? email : json.code === 'SHORT_MESSAGE' ? message : null;
-        return showError(json.error || 'Your message could not be sent. Please email support@klickpint.online instead.', field);
+        const msg = json.code === 'BAD_EMAIL' ? M.email : json.code === 'SHORT_MESSAGE' ? M.short : (PT ? M.failed : json.error || M.failed);
+        return showError(msg, field);
       }
 
       $('cfDoneEmail').textContent = data.email;
@@ -77,10 +97,10 @@
       $('cfDone').classList.add('show');
       $('cfDone').scrollIntoView({ behavior: 'smooth', block: 'center' });
     } catch (_) {
-      showError('Could not reach the server. Check your connection, or email support@klickpint.online.');
+      showError(M.offline);
     } finally {
       submit.disabled = false;
-      submit.textContent = 'Send message';
+      submit.textContent = M.send;
     }
   });
 })();
