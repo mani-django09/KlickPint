@@ -1262,6 +1262,9 @@ app.get('/api/download', (req, res, next) => req.query.proxy === '1' ? proxyLimi
 app.get('/api/health', (_, res) => res.json({
   status     : 'OK',
   pinterestOk: pinterestOk(),
+  // false once the scheduled widget API check fails (see WIDGET API HEALTH
+  // CHECK below). An uptime monitor can alert on this keyword.
+  widgetOk   : widgetHealth.ok,
 }));
 
 app.get('/api/stats', (req, res) => {
@@ -1355,6 +1358,7 @@ app.get('/api/admin/summary', requireAdmin, (req, res) => {
       failures    : pinterestHealth.failures,
       cooldownLeft: Math.max(0, Math.round((pinterestHealth.cooldownUntil - Date.now()) / 1000)),
     },
+    widgetHealth   : widgetHealthView(),
   });
 });
 
@@ -1571,6 +1575,135 @@ app.use((err, _req, res, _next) => {
     error: status < 500 ? (err.message || 'Bad request') : 'Something went wrong. Please try again.',
   });
 });
+
+// ══════════════════════════════════════════════════════════════════
+//  WIDGET API HEALTH CHECK
+//  Since Dec 2026 the widget endpoint is the only source of pin data that
+//  works (see fetchViaWidget). If Pinterest closes it too, every lookup
+//  fails, and nothing else would tell us. So probe it on a timer with a few
+//  known public pins and alert on change:
+//    - the admin panel shows the state next to "Pinterest OK",
+//    - /api/health carries widgetOk for an external uptime monitor,
+//    - an email goes to CONTACT_TO when it breaks and again when it
+//      recovers (only if SMTP is configured).
+//  A kind (image/video) passes if ANY of its pins passes, so one pin being
+//  deleted doesn't raise a false alarm. Alerts need WIDGET_FAILS_TO_ALERT
+//  failed checks in a row, so one blip doesn't either.
+// ══════════════════════════════════════════════════════════════════
+const pinList = (v, d) => (v || d).split(',').map(s => s.trim()).filter(s => /^\d{6,25}$/.test(s));
+const WIDGET_PROBES = {
+  image: pinList(process.env.HEALTH_IMAGE_PINS, '877146464949469731,802696333628620257,704039354295868213'),
+  video: pinList(process.env.HEALTH_VIDEO_PINS, '603271312643562096'),
+};
+const WIDGET_CHECK_MS       = Math.max(1, Number(process.env.HEALTH_CHECK_MIN) || 20) * 60 * 1000;
+const WIDGET_FAILS_TO_ALERT = 2;
+
+const widgetHealth = {
+  ok          : true,    // assume fine until a check says otherwise
+  checkedAt   : 0,
+  lastOkAt    : 0,
+  downSince   : 0,
+  fails       : 0,       // consecutive failed checks
+  alerted     : false,   // a "down" email/alert is outstanding
+  detail      : {},      // per kind: { ok, pin, error }
+};
+
+async function probeKind(kind) {
+  let lastErr = 'no pin configured';
+  for (const pinId of WIDGET_PROBES[kind]) {
+    try {
+      const w = await fetchViaWidget(pinId);
+      if (kind === 'video' ? w.videos.length > 0 : !!w.thumbnail) return { ok: true, pin: pinId };
+      lastErr = `pin ${pinId}: no ${kind} in response`;
+    } catch (e) {
+      lastErr = `pin ${pinId}: ${e.response?.status ? 'HTTP ' + e.response.status : e.message}`;
+    }
+  }
+  return { ok: false, error: lastErr };
+}
+
+async function sendOpsMail(subject, lines) {
+  if (!mailer || !CONTACT_TO) {
+    console.warn(`[Health] email not configured, alert not sent: ${subject}`);
+    return false;
+  }
+  try {
+    await mailer.sendMail({
+      from   : `"KlickPint monitor" <${SMTP_USER}>`,
+      to     : CONTACT_TO,
+      subject: `[KlickPint] ${subject}`,
+      text   : lines.join('\n'),
+    });
+    return true;
+  } catch (e) {
+    console.error('[Health] alert email failed:', e.message);
+    return false;
+  }
+}
+
+async function checkWidgetHealth() {
+  const [image, video] = await Promise.all([probeKind('image'), probeKind('video')]);
+  const now = Date.now();
+  const ok  = image.ok && video.ok;
+  const wasOk = widgetHealth.ok;
+  Object.assign(widgetHealth, { ok, checkedAt: now, detail: { image, video } });
+
+  if (ok) {
+    widgetHealth.lastOkAt = now;
+    widgetHealth.fails    = 0;
+    if (!wasOk) console.log('[Health] widget API is working again');
+    if (widgetHealth.alerted) {
+      widgetHealth.alerted = false;
+      const mins = Math.round((now - widgetHealth.downSince) / 60000);
+      await sendOpsMail('Pinterest downloads working again', [
+        `The Pinterest widget API is answering again (down for about ${mins} min).`,
+        `Checked at ${new Date(now).toISOString()}.`,
+      ]);
+    }
+    widgetHealth.downSince = 0;
+    return;
+  }
+
+  widgetHealth.fails++;
+  if (!widgetHealth.downSince) widgetHealth.downSince = now;
+  const why = [image, video].filter(r => !r.ok).map(r => r.error).join('; ');
+  console.warn(`[Health] widget check failed (${widgetHealth.fails} in a row): ${why}`);
+
+  if (widgetHealth.fails >= WIDGET_FAILS_TO_ALERT && !widgetHealth.alerted) {
+    widgetHealth.alerted = true;
+    await sendOpsMail('Pinterest downloads may be broken', [
+      'The health check could not get pin data from the Pinterest widget API',
+      `${widgetHealth.fails} times in a row. This is currently the only working`,
+      'source of pin data, so downloads on klickpint.online are probably failing.',
+      '',
+      `Image check: ${image.ok ? 'OK' : image.error}`,
+      `Video check: ${video.ok ? 'OK' : video.error}`,
+      `Failing since: ${new Date(widgetHealth.downSince).toISOString()}`,
+      `Last success: ${widgetHealth.lastOkAt ? new Date(widgetHealth.lastOkAt).toISOString() : 'none since restart'}`,
+      '',
+      'You will get another email when it recovers.',
+    ]);
+  }
+}
+
+function runWidgetCheck() {
+  checkWidgetHealth().catch(e => console.error('[Health] check crashed:', e.message));
+}
+setTimeout(runWidgetCheck, 60 * 1000).unref();          // first check 1 min after start
+setInterval(runWidgetCheck, WIDGET_CHECK_MS).unref();
+
+function widgetHealthView() {
+  return {
+    ok       : widgetHealth.ok,
+    checked  : widgetHealth.checkedAt > 0,
+    checkedAt: widgetHealth.checkedAt || null,
+    lastOkAt : widgetHealth.lastOkAt || null,
+    downSince: widgetHealth.downSince || null,
+    fails    : widgetHealth.fails,
+    detail   : widgetHealth.detail,
+    emailConfigured: !!(mailer && CONTACT_TO),
+  };
+}
 
 // ── Start ──────────────────────────────────────────────────────────────────
 // Bind to loopback only: nginx is the sole public entry point, so port 3020

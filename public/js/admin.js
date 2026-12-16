@@ -92,6 +92,25 @@ async function loadSummary() {
   } else {
     st.innerHTML = `<span class="dot down"></span> Cooling down (${s.pinterestHealth.cooldownLeft}s left)`;
   }
+
+  // Scheduled check of the widget API, the one source of pin data that
+  // still works. Hover shows the per-kind detail and the email setup.
+  const w  = s.widgetHealth;
+  const ws = $('widgetStatus');
+  if (w) {
+    const when = (t) => t ? new Date(t).toLocaleString() : 'never';
+    const kind = (k) => w.detail && w.detail[k] ? (w.detail[k].ok ? 'OK' : w.detail[k].error) : 'not checked';
+    ws.title = [
+      `Image: ${kind('image')}`,
+      `Video: ${kind('video')}`,
+      `Last check: ${when(w.checkedAt)}`,
+      `Last success: ${when(w.lastOkAt)}`,
+      w.emailConfigured ? 'Email alerts: on' : 'Email alerts: OFF (set SMTP_USER/SMTP_PASS)',
+    ].join('\n');
+    if (!w.checked)  ws.innerHTML = '<span class="dot wait"></span> Widget API: not checked yet';
+    else if (w.ok)   ws.innerHTML = '<span class="dot ok"></span> Widget API OK';
+    else             ws.innerHTML = `<span class="dot down"></span> Widget API DOWN since ${esc(when(w.downSince))}`;
+  }
 }
 
 function buildQuery() {
