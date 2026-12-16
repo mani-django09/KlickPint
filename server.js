@@ -1071,10 +1071,10 @@ async function getPinInfo(rawUrl) {
           recordPinterestSuccess();
         } else if (w.thumbnail && !w.isVideo) {
           thumbnail = w.thumbnail;
-          if (!w.title) title = 'Pinterest Image';
           const img = await findOriginalImage(w.thumbnail);
           qualities = img.qualities;
           mediaType = img.mediaType;
+          if (!w.title) title = mediaType === 'gif' ? 'Pinterest GIF' : 'Pinterest Image';
           recordPinterestSuccess();
         } else if (w.isVideo) {
           console.warn(`[Widget] pin/${pinId} is a video but no video URL was returned`);
