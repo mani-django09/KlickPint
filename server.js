@@ -490,6 +490,247 @@ function trimActivityLog() {
 setInterval(trimActivityLog, 60 * 60 * 1000); // hourly
 
 // ══════════════════════════════════════════════════════════════════
+//  TRAFFIC ANALYTICS (first-party, for the admin panel)
+//  Every public page sends one small beacon (/api/track, from app.js) with
+//  its path, document.referrer and any utm_* tags. We keep only DAILY
+//  COUNTS here, never a per-visit record with an IP:
+//    - the referrer is reduced to its host name,
+//    - country comes from Cloudflare's CF-IPCountry header,
+//    - unique visitors are counted with a hash of IP + user agent salted
+//      with a random value that changes every day; the hashes are thrown
+//      away with the day, so visits can't be linked across days,
+//    - day buckets older than TRAFFIC_KEEP_DAYS are deleted.
+//  The "source" of a visit is decided on the first page of a browser
+//  session (sessionStorage), then sent along with lookups and downloads so
+//  the panel can show which sources actually lead to downloads.
+//  Single-process note: the counters live in this process and are flushed
+//  to data/traffic.json every minute and on shutdown. That matches how the
+//  site runs (one systemd process); PM2 cluster mode would split them.
+// ══════════════════════════════════════════════════════════════════
+const TRAFFIC_PATH      = path.join(DATA_DIR, 'traffic.json');
+const TRAFFIC_KEEP_DAYS = 90;
+const STATS_TZ          = process.env.STATS_TZ || 'Asia/Kolkata';
+const SOURCES           = ['direct', 'search', 'social', 'ai', 'referral', 'campaign', 'paid', 'email', 'internal', 'unknown'];
+
+const dayFmt = new Intl.DateTimeFormat('en-CA', { timeZone: STATS_TZ, year: 'numeric', month: '2-digit', day: '2-digit' });
+const hourFmt = new Intl.DateTimeFormat('en-GB', { timeZone: STATS_TZ, hour: '2-digit', hourCycle: 'h23' });
+function dayKey(ts = Date.now()) { return dayFmt.format(new Date(ts)); }      // YYYY-MM-DD in STATS_TZ
+function hourOf(ts) { return Number(hourFmt.format(new Date(ts))) % 24; }
+
+const SEARCH_RE = /(^|\.)(google\.[a-z.]+|bing\.com|yahoo\.[a-z.]+|duckduckgo\.com|yandex\.[a-z.]+|baidu\.com|ecosia\.org|search\.brave\.com|naver\.com|seznam\.cz|qwant\.com|startpage\.com|sogou\.com|so\.com|ask\.com|aol\.com)$/i;
+const AI_RE     = /(^|\.)(chatgpt\.com|chat\.openai\.com|openai\.com|perplexity\.ai|gemini\.google\.com|copilot\.microsoft\.com|claude\.ai|you\.com|phind\.com|meta\.ai|deepseek\.com|grok\.com)$/i;
+const SOCIAL_RE = /(^|\.)(pinterest\.[a-z.]+|pin\.it|facebook\.com|fb\.com|fb\.me|m\.facebook\.com|l\.facebook\.com|instagram\.com|l\.instagram\.com|t\.co|twitter\.com|x\.com|reddit\.com|youtube\.com|youtu\.be|tiktok\.com|linkedin\.com|lnkd\.in|whatsapp\.com|wa\.me|telegram\.org|t\.me|quora\.com|threads\.net|snapchat\.com|discord\.com|vk\.com|tumblr\.com)$/i;
+const SITE_HOSTS = new Set(['klickpint.online', 'www.klickpint.online', 'localhost', '127.0.0.1']);
+
+// Friendly label for a search engine / social / AI host, so "www.google.co.in"
+// and "google.com" both count as "Google".
+function hostLabel(host) {
+  const h = host.replace(/^(www|m|l|lm|mobile)\./, '');
+  const map = [
+    [/^google\./, 'Google'], [/^bing\.com$/, 'Bing'], [/yahoo\./, 'Yahoo'], [/^duckduckgo\.com$/, 'DuckDuckGo'],
+    [/^yandex\./, 'Yandex'], [/^baidu\.com$/, 'Baidu'], [/^ecosia\.org$/, 'Ecosia'], [/brave\.com$/, 'Brave Search'],
+    [/^pinterest\.|^pin\.it$/, 'Pinterest'], [/facebook\.com$|^fb\.(com|me)$/, 'Facebook'], [/instagram\.com$/, 'Instagram'],
+    [/^t\.co$|^twitter\.com$|^x\.com$/, 'X / Twitter'], [/reddit\.com$/, 'Reddit'], [/^youtube\.com$|^youtu\.be$/, 'YouTube'],
+    [/tiktok\.com$/, 'TikTok'], [/linkedin\.com$|^lnkd\.in$/, 'LinkedIn'], [/whatsapp\.com$|^wa\.me$/, 'WhatsApp'],
+    [/^t\.me$|telegram\.org$/, 'Telegram'], [/quora\.com$/, 'Quora'],
+    [/chatgpt\.com$|openai\.com$/, 'ChatGPT'], [/perplexity\.ai$/, 'Perplexity'], [/^gemini\.google\.com$/, 'Gemini'],
+    [/copilot\.microsoft\.com$/, 'Copilot'], [/claude\.ai$/, 'Claude'],
+  ];
+  for (const [re, label] of map) if (re.test(h)) return label;
+  return h;
+}
+
+function classifySource(refHost, utm) {
+  if (utm.source) {
+    const m = (utm.medium || '').toLowerCase();
+    const cat = /^(cpc|ppc|paid|paidsearch|paid_social|paidsocial|display|cpm|ads?)$/.test(m) ? 'paid'
+      : /^e-?mail|newsletter$/.test(m) ? 'email'
+      : /^social|social-network|social_media$/.test(m) ? 'social'
+      : 'campaign';
+    return { cat, label: utm.source };
+  }
+  if (!refHost) return { cat: 'direct', label: '(direct)' };
+  if (SITE_HOSTS.has(refHost)) return { cat: 'internal', label: refHost };
+  if (AI_RE.test(refHost))     return { cat: 'ai', label: hostLabel(refHost) };
+  if (SEARCH_RE.test(refHost)) return { cat: 'search', label: hostLabel(refHost) };
+  if (SOCIAL_RE.test(refHost)) return { cat: 'social', label: hostLabel(refHost) };
+  return { cat: 'referral', label: refHost.replace(/^www\./, '') };
+}
+
+function deviceOf(ua) {
+  if (/iPad|Tablet|PlayBook|Silk|(Android(?!.*Mobile))/i.test(ua)) return 'tablet';
+  if (/Mobi|iPhone|iPod|Android|Windows Phone|Opera Mini/i.test(ua)) return 'mobile';
+  return 'desktop';
+}
+function browserOf(ua) {
+  if (/Edg\//.test(ua)) return 'Edge';
+  if (/OPR\/|Opera/.test(ua)) return 'Opera';
+  if (/SamsungBrowser/.test(ua)) return 'Samsung Internet';
+  if (/UCBrowser/.test(ua)) return 'UC Browser';
+  if (/FBAN|FBAV|Instagram|Pinterest\//.test(ua)) return 'In-app browser';
+  if (/Firefox|FxiOS/.test(ua)) return 'Firefox';
+  if (/CriOS|Chrome\//.test(ua)) return 'Chrome';
+  if (/Safari\//.test(ua)) return 'Safari';
+  return 'Other';
+}
+function osOf(ua) {
+  if (/Windows/.test(ua)) return 'Windows';
+  if (/Android/.test(ua)) return 'Android';
+  if (/iPhone|iPad|iPod/.test(ua)) return 'iOS';
+  if (/Mac OS X|Macintosh/.test(ua)) return 'macOS';
+  if (/CrOS/.test(ua)) return 'ChromeOS';
+  if (/Linux/.test(ua)) return 'Linux';
+  return 'Other';
+}
+const BOT_RE = /bot|crawl|spider|slurp|preview|fetch|monitor|lighthouse|headless|curl|wget|python|axios|node-fetch|go-http|java\/|httpclient|facebookexternalhit|embedly|vkshare|whatsapp\/|telegrambot/i;
+
+const traffic = { days: {}, today: { day: '', salt: '', hashes: [] } };
+let trafficVisitorSet = new Set();
+let trafficDirty = false;
+const recentVisits = [];        // last few visits for the "live" table; memory only, no IP
+const RECENT_VISITS_MAX = 60;
+
+function loadTraffic() {
+  try {
+    const j = JSON.parse(fs.readFileSync(TRAFFIC_PATH, 'utf8'));
+    if (j && typeof j.days === 'object') traffic.days = j.days;
+    if (j && j.today && j.today.day === dayKey()) {
+      traffic.today = j.today;
+      trafficVisitorSet = new Set(j.today.hashes || []);
+    }
+  } catch (_) { /* first run */ }
+}
+loadTraffic();
+
+function saveTraffic(sync = false) {
+  if (!trafficDirty) return;
+  trafficDirty = false;
+  const cutoff = dayKey(Date.now() - TRAFFIC_KEEP_DAYS * 24 * 60 * 60 * 1000);
+  for (const d of Object.keys(traffic.days)) if (d < cutoff) delete traffic.days[d];
+  traffic.today.hashes = [...trafficVisitorSet];
+  const body = JSON.stringify(traffic);
+  const tmp = TRAFFIC_PATH + '.tmp';
+  if (sync) {
+    try { fs.writeFileSync(tmp, body); fs.renameSync(tmp, TRAFFIC_PATH); }
+    catch (e) { console.error('[Traffic] save failed', e.message); }
+    return;
+  }
+  fs.writeFile(tmp, body, (err) => {
+    if (err) return console.error('[Traffic] save failed', err.message);
+    fs.rename(tmp, TRAFFIC_PATH, (rerr) => { if (rerr) console.error('[Traffic] rename failed', rerr.message); });
+  });
+}
+setInterval(() => saveTraffic(), 60 * 1000).unref();
+
+function bucket(day = dayKey()) {
+  if (!traffic.days[day]) {
+    traffic.days[day] = {
+      views: 0, visitors: 0, sessions: 0,
+      sources: {}, sourceLabels: {}, referrers: {}, landing: {}, pages: {}, utm: {},
+      countries: {}, devices: {}, browsers: {}, os: {}, langs: {}, hours: {},
+      lookups: {}, lookupsOk: {}, downloads: {},
+    };
+  }
+  return traffic.days[day];
+}
+const inc = (obj, key, n = 1) => { if (key) obj[key] = (obj[key] || 0) + n; };
+// Keep the per-day maps from growing without bound (e.g. thousands of odd
+// referrer hosts): once a map has MAP_MAX keys, new keys go to "(other)".
+const MAP_MAX = 300;
+const incCapped = (obj, key, n = 1) => {
+  if (!key) return;
+  inc(obj, Object.prototype.hasOwnProperty.call(obj, key) || Object.keys(obj).length < MAP_MAX ? key : '(other)', n);
+};
+
+function countVisitor(req) {
+  const day = dayKey();
+  if (traffic.today.day !== day) {
+    traffic.today = { day, salt: crypto.randomBytes(16).toString('hex'), hashes: [] };
+    trafficVisitorSet = new Set();
+  }
+  const h = crypto.createHash('sha256')
+    .update(traffic.today.salt + '|' + req.ip + '|' + (req.get('user-agent') || ''))
+    .digest('base64url').slice(0, 12);
+  if (trafficVisitorSet.has(h) || trafficVisitorSet.size >= 200000) return false;
+  trafficVisitorSet.add(h);
+  return true;
+}
+
+const cleanPath = (p) => {
+  const s = String(p || '/').split(/[?#]/)[0].slice(0, 120);
+  return /^\/[\w\-./]*$/.test(s) ? s.replace(/\.html$/, '').replace(/\/index$/, '/') || '/' : '(other)';
+};
+const cleanTag = (v) => String(v || '').trim().toLowerCase().replace(/[^\w.\-+ ]/g, '').slice(0, 60);
+const validSource = (s) => (SOURCES.includes(s) ? s : 'unknown');
+
+const trackLimiter = rateLimit({
+  windowMs: 60 * 60 * 1000,
+  max     : 300,
+  standardHeaders: false,
+  legacyHeaders  : false,
+  handler : (req, res) => res.status(204).end(),   // silently drop, never bother the page
+});
+
+app.post('/api/track', trackLimiter, (req, res) => {
+  const ua = String(req.get('user-agent') || '');
+  if (!ua || BOT_RE.test(ua)) return res.status(204).end();
+  const b = req.body && typeof req.body === 'object' ? req.body : {};
+
+  let refHost = '';
+  try { if (b.r) refHost = new URL(String(b.r).slice(0, 500)).hostname.toLowerCase(); } catch (_) {}
+  const utm = { source: cleanTag(b.us), medium: cleanTag(b.um), campaign: cleanTag(b.uc) };
+  const src = classifySource(refHost, utm);
+  const page = cleanPath(b.p);
+  const country = /^[A-Z]{2}$/.test(req.get('cf-ipcountry') || '') ? req.get('cf-ipcountry') : '??';
+  const device = deviceOf(ua);
+  const browser = browserOf(ua);
+  const os = osOf(ua);
+  const lang = /^\/pt(\/|$)/.test(page) ? 'pt' : 'en';
+  const now = Date.now();
+  const d = bucket();
+
+  d.views++;
+  incCapped(d.pages, page);
+  inc(d.hours, String(hourOf(now)));
+  if (countVisitor(req)) {
+    d.visitors++;
+    incCapped(d.countries, country);
+    inc(d.devices, device);
+    inc(d.browsers, browser);
+    inc(d.os, os);
+  }
+  // A session = the first page a browser tab lands on. That's where the
+  // source is decided; later pages in the same session only add views.
+  if (b.first === true && src.cat !== 'internal') {
+    d.sessions++;
+    inc(d.sources, src.cat);
+    incCapped(d.sourceLabels, `${src.cat}|${src.label}`);
+    incCapped(d.landing, page);
+    inc(d.langs, lang);
+    if (refHost && !SITE_HOSTS.has(refHost)) incCapped(d.referrers, refHost.replace(/^www\./, ''));
+    if (utm.source) incCapped(d.utm, [utm.source, utm.medium || '-', utm.campaign || '-'].join(' / '));
+  }
+  trafficDirty = true;
+
+  recentVisits.push({ ts: new Date(now).toISOString(), page, source: src.cat, label: src.label, first: b.first === true, country, device, browser, os });
+  if (recentVisits.length > RECENT_VISITS_MAX) recentVisits.shift();
+
+  // The first page of a session gets its source category back; app.js keeps
+  // it in sessionStorage and sends it with lookups and downloads.
+  if (b.first === true) return res.json({ src: src.cat });
+  res.status(204).end();
+});
+
+// Called from /api/fetch and /api/download with the source the page sent.
+function trafficConversion(kind, source, ok = true) {
+  const d = bucket();
+  const s = validSource(source);
+  if (kind === 'lookup') { inc(d.lookups, s); if (ok) inc(d.lookupsOk, s); }
+  else if (kind === 'download') inc(d.downloads, s);
+  trafficDirty = true;
+}
+
+// ══════════════════════════════════════════════════════════════════
 //  ADMIN AUTH — stateless signed session cookie, not an in-memory
 //  session Map. Cluster mode runs 2 worker processes with no shared
 //  memory; a Map-based session store would randomly log the admin out
@@ -1139,17 +1380,27 @@ app.post('/api/fetch', fetchLimiter, async (req, res) => {
   stats.totalDownloads++;
   stats.todayDownloads++;
 
+  // Traffic source of the visitor's session (sent by home.js), and timing.
+  const source = validSource(req.body.src);
+  const t0     = Date.now();
+
   try {
     const data = await getPinInfo(url);
     if (!data.qualities.length) {
-      logActivity({ event: 'fetch', ip, pinId: data.pinId || null, success: false, error: 'no video found', qualities: 0 });
+      logActivity({ event: 'fetch', ip, source, ms: Date.now() - t0, pinId: data.pinId || null, success: false, code: 'NO_MEDIA', error: 'no video found', qualities: 0 });
+      trafficConversion('lookup', source, false);
       return res.status(404).json({ code: 'NO_MEDIA', error: 'This pin has no downloadable video or image. It may be private, or a text-only pin.' });
     }
-    logActivity({ event: 'fetch', ip, pinId: data.pinId, title: data.title, mediaType: data.mediaType, success: true, qualities: data.qualities.length });
+    logActivity({ event: 'fetch', ip, source, ms: Date.now() - t0, pinId: data.pinId, title: data.title, mediaType: data.mediaType, success: true, qualities: data.qualities.length });
+    trafficConversion('lookup', source, true);
     res.json({ success: true, data });
   } catch (err) {
     console.error('[Fetch error]', err.message);
-    logActivity({ event: 'fetch', ip, pinId: null, success: false, error: err.message });
+    const code = err instanceof PinError ? err.code
+      : (err.response?.status === 429 || err.response?.status === 403) ? 'PINTEREST_BLOCKED'
+      : (err.code === 'ECONNABORTED' || err.code === 'ETIMEDOUT') ? 'TIMEOUT' : 'FETCH_FAILED';
+    logActivity({ event: 'fetch', ip, source, ms: Date.now() - t0, pinId: null, success: false, code, error: err.message });
+    trafficConversion('lookup', source, false);
     if (err instanceof PinError)
       return res.status(err.status).json({ code: err.code, error: err.message });
     const upstream = err.response?.status;
@@ -1221,14 +1472,22 @@ app.get('/api/download', (req, res, next) => req.query.proxy === '1' ? proxyLimi
   const fn = safeFilename(filename);
   res.setHeader('Content-Disposition', `attachment; filename="${fn}"`);
 
+  // One click can reach this route up to three times (direct, then proxy,
+  // then the browser's own download): home.js numbers them with ?a=1/2/3.
+  // Only the first counts as a download; the rest are logged as retries.
+  const attempt = ['1', '2', '3'].includes(req.query.a) ? Number(req.query.a) : null;
+  const source  = validSource(req.query.src);
   logActivity({
     event : 'download',
     ip    : req.ip,
+    source,
+    attempt,
     pinId : typeof pinId === 'string' ? pinId.slice(0, 40) : null,
     label : typeof label === 'string' ? label.slice(0, 20) : null,
     proxy : proxy === '1',
     success: true,
   });
+  if (attempt === null || attempt === 1) trafficConversion('download', source);
 
   if (proxy !== '1') {
     return res.redirect(302, target.href);  // zero VPS bandwidth
@@ -1333,9 +1592,12 @@ app.get('/api/admin/session', (req, res) => {
 
 app.get('/api/admin/summary', requireAdmin, (req, res) => {
   const all = readActivityLog();
-  const todayStr = new Date().toDateString();
-  const isToday = (e) => new Date(e.ts).toDateString() === todayStr;
-  const downloads = all.filter(e => e.event === 'download');
+  // "Today" in STATS_TZ, the same day boundary the Traffic section uses.
+  const todayStr = dayKey();
+  const isToday = (e) => dayKey(new Date(e.ts).getTime()) === todayStr;
+  // A retry (proxy or browser fallback after a failed direct try) is the
+  // same click, so it doesn't count as another download.
+  const downloads = all.filter(e => e.event === 'download' && (e.attempt == null || e.attempt === 1));
   const fetches   = all.filter(e => e.event === 'fetch');
   const todayIPs  = new Set(all.filter(isToday).map(e => e.ip).filter(Boolean));
 
@@ -1382,6 +1644,108 @@ app.get('/api/admin/activity', requireAdmin, (req, res) => {
 
   const slice = rows.slice(-limit).reverse(); // newest first
   res.json({ total: rows.length, entries: slice });
+});
+
+// ── Admin analytics: traffic sources + download insights for a date range ──
+// Traffic numbers come from the daily buckets (kept TRAFFIC_KEEP_DAYS);
+// lookup/download detail comes from the activity log (kept 30 days).
+const OLD_ERROR_CODES = [
+  [/no video found/i, 'NO_MEDIA'], [/deleted|does not exist/i, 'PIN_NOT_FOUND'],
+  [/valid Pinterest URL|doesn't lead to a pin/i, 'INVALID_URL'], [/limiting our requests/i, 'COOLDOWN'],
+  [/status code (403|429)/i, 'PINTEREST_BLOCKED'], [/timeout|ETIMEDOUT|ECONNABORTED/i, 'TIMEOUT'],
+];
+function errorCodeOf(e) {
+  if (e.code) return e.code;
+  for (const [re, code] of OLD_ERROR_CODES) if (re.test(e.error || '')) return code;
+  return 'OTHER';
+}
+
+app.get('/api/admin/analytics', requireAdmin, (req, res) => {
+  const days = [1, 7, 30, 90].includes(Number(req.query.days)) ? Number(req.query.days) : 7;
+  const now = Date.now();
+  const keys = [];
+  for (let i = days - 1; i >= 0; i--) keys.push(dayKey(now - i * 24 * 60 * 60 * 1000));
+  const keySet = new Set(keys);
+
+  // Merge the day buckets in range.
+  const sum = { views: 0, visitors: 0, sessions: 0 };
+  const maps = {};
+  const MAP_FIELDS = ['sources', 'sourceLabels', 'referrers', 'landing', 'pages', 'utm', 'countries', 'devices',
+    'browsers', 'os', 'langs', 'hours', 'lookups', 'lookupsOk', 'downloads'];
+  for (const f of MAP_FIELDS) maps[f] = {};
+  const series = [];
+  for (const k of keys) {
+    const d = traffic.days[k];
+    const total = (o) => Object.values(o || {}).reduce((a, b) => a + b, 0);
+    series.push({
+      day: k,
+      views: d ? d.views : 0, visitors: d ? d.visitors : 0, sessions: d ? d.sessions : 0,
+      lookups: d ? total(d.lookups) : 0, downloads: d ? total(d.downloads) : 0,
+    });
+    if (!d) continue;
+    sum.views += d.views; sum.visitors += d.visitors; sum.sessions += d.sessions;
+    for (const f of MAP_FIELDS) for (const [key, n] of Object.entries(d[f] || {})) inc(maps[f], key, n);
+  }
+  const top = (o, n = 10) => Object.entries(o).sort((a, b) => b[1] - a[1]).slice(0, n);
+
+  const sources = SOURCES.map((cat) => ({
+    cat,
+    sessions : maps.sources[cat] || 0,
+    lookups  : maps.lookups[cat] || 0,
+    lookupsOk: maps.lookupsOk[cat] || 0,
+    downloads: maps.downloads[cat] || 0,
+  })).filter(s => s.sessions || s.lookups || s.downloads)
+    .sort((a, b) => b.sessions - a.sessions || b.lookups - a.lookups);
+
+  const sourceLabels = top(maps.sourceLabels, 20).map(([k, n]) => {
+    const i = k.indexOf('|');
+    return i < 0 ? { cat: 'other', label: k, sessions: n } : { cat: k.slice(0, i), label: k.slice(i + 1), sessions: n };
+  });
+
+  // Download insights from the activity log.
+  const rows = readActivityLog().filter(e => keySet.has(dayKey(new Date(e.ts).getTime())));
+  const fetches   = rows.filter(e => e.event === 'fetch');
+  const fetchOk   = fetches.filter(e => e.success);
+  const dls       = rows.filter(e => e.event === 'download' && (e.attempt == null || e.attempt === 1));
+  const timed     = fetches.filter(e => typeof e.ms === 'number');
+  const mediaTypes = {}, errors = {}, qualities = {}, pins = {}, lookupHours = {};
+  for (const e of fetchOk) inc(mediaTypes, e.mediaType || 'video');
+  for (const e of fetches.filter(e => !e.success)) inc(errors, errorCodeOf(e));
+  for (const e of fetches) inc(lookupHours, String(hourOf(new Date(e.ts).getTime())));
+  for (const e of dls) inc(qualities, e.label || 'Unknown');
+  for (const e of fetchOk) {
+    const p = pins[e.pinId] || (pins[e.pinId] = { pinId: e.pinId, title: e.title || '', mediaType: e.mediaType || 'video', lookups: 0, downloads: 0 });
+    p.lookups++;
+  }
+  for (const e of dls) if (e.pinId && pins[e.pinId]) pins[e.pinId].downloads++;
+  const retries = rows.filter(e => e.event === 'download' && e.attempt > 1).length;
+
+  res.json({
+    days, tz: STATS_TZ, from: keys[0], to: keys[keys.length - 1], keepDays: TRAFFIC_KEEP_DAYS,
+    traffic: {
+      ...sum,
+      pagesPerSession: sum.sessions ? +(sum.views / sum.sessions).toFixed(2) : 0,
+      sources, sourceLabels,
+      referrers: top(maps.referrers, 15), landing: top(maps.landing, 10), pages: top(maps.pages, 10),
+      utm: top(maps.utm, 15), countries: top(maps.countries, 15), devices: top(maps.devices),
+      browsers: top(maps.browsers), os: top(maps.os), langs: top(maps.langs), hours: maps.hours,
+      series,
+    },
+    downloads: {
+      lookups      : fetches.length,
+      lookupsOk    : fetchOk.length,
+      successRate  : fetches.length ? +(100 * fetchOk.length / fetches.length).toFixed(1) : null,
+      avgLookupMs  : timed.length ? Math.round(timed.reduce((a, e) => a + e.ms, 0) / timed.length) : null,
+      downloads    : dls.length,
+      proxyRetries : retries,
+      uniqueIPs    : new Set(fetches.map(e => e.ip).filter(Boolean)).size,
+      mediaTypes   : top(mediaTypes), errors: top(errors), qualities: top(qualities),
+      lookupHours,
+      topPins      : Object.values(pins).sort((a, b) => b.downloads - a.downloads || b.lookups - a.lookups).slice(0, 10),
+      coverageDays : Math.min(days, 30),
+    },
+    recentVisits: recentVisits.slice().reverse().slice(0, 30),
+  });
 });
 
 // ══════════════════════════════════════════════════════════════════
@@ -1728,6 +2092,7 @@ const server = app.listen(PORT, HOST, () => {
 for (const sig of ['SIGINT', 'SIGTERM']) {
   process.on(sig, () => {
     console.log(`[${sig}] shutting down…`);
+    saveTraffic(true);   // keep today's visit counts across restarts
     server.close(() => process.exit(0));
     setTimeout(() => process.exit(0), 4500).unref();
   });

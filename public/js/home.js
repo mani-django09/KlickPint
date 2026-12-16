@@ -60,6 +60,8 @@ const STRINGS = {
     },
   },
 };
+// Traffic source of this browser session, set by app.js (see trackVisit).
+const srcNow = () => (typeof window.visitSource === 'function' ? window.visitSource() : 'unknown');
 const T = STRINGS[(document.documentElement.lang || 'en').slice(0, 2).toLowerCase()] || STRINGS.en;
 
 // What the user sees for a quality. q.label itself stays English: it goes
@@ -164,7 +166,7 @@ fetchBtn.addEventListener('click', async () => {
     const res = await fetch('/api/fetch', {
       method : 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body   : JSON.stringify({ url }),
+      body   : JSON.stringify({ url, src: srcNow() }),
       signal : inflight.signal,
     });
 
@@ -408,14 +410,17 @@ async function download(q, d) {
   const filename = buildFilename(d.title, q.label, q.ext);
   const base    = `/api/download?url=${encodeURIComponent(q.url)}&filename=${encodeURIComponent(filename)}`
     + (d.pinId ? `&pinId=${encodeURIComponent(d.pinId)}` : '')
-    + `&label=${encodeURIComponent(q.label)}`;
+    + `&label=${encodeURIComponent(q.label)}`
+    + `&src=${encodeURIComponent(srcNow())}`;
   // Default: a 302 straight to Pinterest's CDN — zero bytes through our
   // server. fetch() can only read progress from it if the CDN allows a
   // cross-origin body read; if that's blocked, ?proxy=1 streams the same
   // file through our own server instead (always same-origin, so it always
   // works, at the cost of using our bandwidth for that one file).
-  const direct  = base;
-  const proxied = `${base}&proxy=1`;
+  // a=1/2/3 numbers the attempts so the server counts one download per click.
+  const direct  = `${base}&a=1`;
+  const proxied = `${base}&proxy=1&a=2`;
+  const browserFallback = `${base}&a=3`;
 
   progFill.classList.remove('done');
   progFill.style.width = '0%';
@@ -441,7 +446,7 @@ async function download(q, d) {
       setIndeterminate();
       progStatus.textContent = T.opening;
       const a = document.createElement('a');
-      a.href = direct;
+      a.href = browserFallback;
       a.rel = 'noopener';
       a.download = filename;
       document.body.appendChild(a);

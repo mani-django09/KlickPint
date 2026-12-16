@@ -77,3 +77,43 @@ if ('serviceWorker' in navigator) {
     navigator.serviceWorker.register('/sw.js').catch(() => {});
   });
 }
+
+/* ── First-party visit stats (admin panel → Traffic) ──────────────────────
+   One small request per page: the path, where the visitor came from
+   (document.referrer) and any utm_* tags. The server keeps only daily
+   counts; see "TRAFFIC ANALYTICS" in server.js. The first page of a browser
+   session learns its source category and keeps it in sessionStorage, so a
+   lookup or download can be credited to the source that brought the visitor. */
+function visitSource() {
+  try { return sessionStorage.getItem('kp-src') || 'unknown'; } catch (_) { return 'unknown'; }
+}
+window.visitSource = visitSource;
+
+(function trackVisit() {
+  if (location.pathname.startsWith('/admin')) return;
+  try {
+    let first = true;
+    try {
+      first = !sessionStorage.getItem('kp-src');
+      if (first) sessionStorage.setItem('kp-src', 'unknown');
+    } catch (_) {}
+    const q = new URLSearchParams(location.search);
+    const body = JSON.stringify({
+      p : location.pathname,
+      r : document.referrer || '',
+      first,
+      us: q.get('utm_source') || '',
+      um: q.get('utm_medium') || '',
+      uc: q.get('utm_campaign') || '',
+    });
+    fetch('/api/track', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body, keepalive: true, credentials: 'same-origin',
+    })
+      .then((r) => (r.status === 200 ? r.json() : null))
+      .then((j) => {
+        if (first && j && j.src) { try { sessionStorage.setItem('kp-src', j.src); } catch (_) {} }
+      })
+      .catch(() => {});
+  } catch (_) {}
+})();

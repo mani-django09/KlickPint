@@ -128,3 +128,87 @@ body{background:var(--bg-soft)}
 .msg-actions{display:flex;gap:8px}
 .msg-actions a,.msg-actions button{font-size:.8rem;padding:6px 12px;border-radius:var(--r-sm);border:1px solid var(--line);background:var(--bg-sunk);color:var(--text);text-decoration:none;cursor:pointer}
 .msg-actions a:hover,.msg-actions button:hover{border-color:var(--brand-line)}
+
+/* ── Toolbar: tabs + date range ──────────────────────────────────────── */
+.toolbar{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:18px}
+.tabs{display:flex;gap:4px;flex-wrap:wrap;background:var(--elev);border:1px solid var(--line);border-radius:var(--r);padding:4px}
+.tab{border:0;background:transparent;color:var(--text-2);font-size:.85rem;font-weight:650;padding:8px 14px;border-radius:var(--r-sm);cursor:pointer;display:inline-flex;align-items:center;gap:6px}
+.tab:hover{background:var(--bg-sunk);color:var(--text)}
+.tab[aria-selected="true"]{background:var(--brand-soft);color:var(--brand)}
+.tab .msg-count{margin-left:0}
+.tab .msg-count:empty{display:none}
+.range{display:flex;background:var(--elev);border:1px solid var(--line);border-radius:var(--r);padding:4px;gap:2px}
+.range-btn{border:0;background:transparent;color:var(--text-2);font-size:.8rem;font-weight:650;padding:7px 12px;border-radius:var(--r-sm);cursor:pointer}
+.range-btn:hover{background:var(--bg-sunk)}
+.range-btn.active{background:var(--text);color:var(--bg)}
+.tab-panel[hidden]{display:none}
+
+/* ── Cards + layout ──────────────────────────────────────────────────── */
+.card{background:var(--elev);border:1px solid var(--line);border-radius:var(--r-lg);padding:18px 20px;margin-bottom:16px;min-width:0}
+.card-head{display:flex;align-items:baseline;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:14px}
+.card-head h2{font-size:1rem}
+.card .more{font-size:.8rem;font-weight:650}
+.sub-h{font-size:.8rem;color:var(--text-3);text-transform:uppercase;letter-spacing:.06em;margin:18px 0 10px}
+.muted{color:var(--text-3);font-size:.78rem;font-weight:500}
+.mono{font-family:var(--mono);font-size:.8rem}
+.note{font-size:.8rem;color:var(--text-3);margin-top:12px}
+.empty-sm{color:var(--text-3);font-size:.85rem;padding:10px 0}
+.grid-2{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}
+.grid-3{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px}
+.grid-2>.card,.grid-3>.card{margin-bottom:0}
+.grid-2,.grid-3{margin-bottom:16px}
+.card.wide{grid-column:1/-1}
+.stat-card .d{font-size:.72rem;color:var(--text-3);margin-top:6px;min-height:1em}
+.stat-grid.sys{margin-bottom:0}
+.stat-grid.sys .stat-card{background:var(--bg-sunk)}
+.stat-grid.sys .n{font-size:1.3rem}
+
+/* ── Horizontal bars ─────────────────────────────────────────────────── */
+.bars{display:flex;flex-direction:column;gap:8px}
+.bar-row{display:grid;grid-template-columns:minmax(0,1.3fr) minmax(40px,1fr) auto;align-items:center;gap:10px;font-size:.82rem}
+.bar-label{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--text)}
+.bar-track{height:8px;background:var(--bg-sunk);border-radius:var(--r-full);overflow:hidden}
+.bar-fill{height:100%;background:var(--brand);border-radius:var(--r-full)}
+.bar-fill.bad{background:var(--danger)}
+.bar-n{font-variant-numeric:tabular-nums;white-space:nowrap;text-align:right;min-width:72px}
+
+/* Source colours (chips + bars) */
+.src-chip{display:inline-block;font-size:.72rem;font-weight:700;padding:2px 9px;border-radius:var(--r-full);background:var(--bg-sunk);color:var(--text-2);white-space:nowrap}
+.src-direct{--c:#64748b}.src-search{--c:#2563eb}.src-social{--c:#e60023}.src-ai{--c:#7c3aed}
+.src-referral{--c:#0891b2}.src-campaign{--c:#d97706}.src-paid{--c:#ea580c}.src-email{--c:#16a34a}
+.src-internal{--c:#94a3b8}.src-unknown{--c:#a1a1aa}.src-other{--c:#a1a1aa}
+.src-chip[class*="src-"]{color:var(--c);background:color-mix(in srgb,var(--c) 12%,transparent)}
+.bar-fill[class*="src-"]{background:var(--c)}
+
+/* ── Column chart ────────────────────────────────────────────────────── */
+.legend{font-size:.78rem;color:var(--text-3);display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.lg{display:inline-block;width:10px;height:10px;border-radius:3px;margin-left:8px}
+.lg.views,.cb.views{background:var(--brand)}
+.lg.visitors,.cb.visitors{background:var(--blue)}
+.lg.dls,.cb.dls{background:var(--violet)}
+.chart{overflow-x:auto}
+.chart-in{display:flex;align-items:stretch;gap:3px;height:220px;min-width:100%}
+.col{flex:1 1 0;min-width:10px;display:flex;flex-direction:column}
+.col-bars{flex:1;display:flex;align-items:flex-end;justify-content:center;gap:1px;border-bottom:1px solid var(--line)}
+.cb{flex:1;max-width:14px;min-height:0;border-radius:3px 3px 0 0;transition:height .3s var(--ease)}
+.col:hover .col-bars{background:var(--bg-sunk)}
+.col-l{font-size:.62rem;color:var(--text-3);text-align:center;height:16px;line-height:16px;white-space:nowrap}
+
+/* ── Hour grid ───────────────────────────────────────────────────────── */
+.hours{display:grid;grid-template-columns:repeat(24,1fr);gap:3px}
+.hr-cell{height:28px;border-radius:4px;background:var(--brand)}
+.hr-l{font-size:.62rem;color:var(--text-3);text-align:center;height:14px;margin-top:3px}
+
+/* ── Data tables ─────────────────────────────────────────────────────── */
+.tbl-scroll{overflow-x:auto}
+.data-table{width:100%;border-collapse:collapse;font-size:.84rem;min-width:560px}
+.data-table th{text-align:left;font-size:.68rem;text-transform:uppercase;letter-spacing:.07em;color:var(--text-3);font-weight:700;padding:9px 10px;border-bottom:1px solid var(--line);white-space:nowrap}
+.data-table td{padding:9px 10px;border-bottom:1px solid var(--line-2);color:var(--text-2);vertical-align:middle}
+.data-table tr:last-child td{border-bottom:0}
+.data-table .num{text-align:right;font-variant-numeric:tabular-nums}
+.data-table .title{max-width:320px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--text)}
+.data-table .ts{font-family:var(--mono);font-size:.76rem;color:var(--text-3);white-space:nowrap}
+.act-table .muted{font-size:.72rem}
+
+@media(max-width:980px){.grid-3{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:700px){.grid-2,.grid-3{grid-template-columns:1fr}.toolbar{flex-direction:column;align-items:stretch}.bar-row{grid-template-columns:minmax(0,45%) 1fr auto}}

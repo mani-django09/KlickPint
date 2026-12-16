@@ -85,6 +85,7 @@ async function loadSummary() {
   $('statBanned').textContent = s.bannedIPs.toLocaleString();
   $('statCache').textContent  = `${s.cache.size}/${s.cache.maxSize}`;
   $('statMem').textContent    = s.memory;
+  $('statUptime').textContent = fmtUptime(s.uptime);
 
   const st = $('pinterestStatus');
   if (s.pinterestHealth.ok) {
@@ -156,8 +157,9 @@ function rowHtml(e) {
     <td class="ip">${esc(e.ip || '—')}</td>
     <td class="pin">${pinLink}</td>
     <td class="title">${esc(e.title || (e.event === 'download' ? '' : '') || '—')}</td>
-    <td>${esc(e.label || (e.qualities != null ? e.qualities + ' options' : '—'))}</td>
-    <td>${outcome}</td>
+    <td>${esc(e.label || (e.qualities != null ? e.qualities + ' options' : '—'))}${e.attempt > 1 ? ' <span class="muted">(retry)</span>' : ''}</td>
+    <td>${e.source ? `<span class="src-chip src-${esc(e.source)}">${esc(SOURCE_NAMES[e.source] || e.source)}</span>` : '<span class="muted">—</span>'}</td>
+    <td>${outcome}${e.ms != null ? ` <span class="muted">${(e.ms / 1000).toFixed(1)}s</span>` : ''}</td>
   </tr>`;
 }
 
@@ -171,6 +173,7 @@ async function loadMessages() {
   if (r.status === 401) return showLogin();
   const { total, emailConfigured, messages } = await r.json();
   $('msgCount').textContent = total ? String(total) : '';
+  $('msgTabCount').textContent = total ? String(total) : '';
   $('msgWarn').classList.toggle('show', !emailConfigured);
   $('msgEmpty').style.display = messages.length ? 'none' : 'block';
   $('msgList').innerHTML = messages.map((m) => {
@@ -207,9 +210,202 @@ $('msgList').addEventListener('click', async (e) => {
   loadMessages();
 });
 
+/* ── Analytics (traffic sources + download insights) ──────────────────── */
+const SOURCE_NAMES = {
+  direct: 'Direct', search: 'Search engines', social: 'Social media', ai: 'AI assistants',
+  referral: 'Other websites', campaign: 'Campaigns (UTM)', paid: 'Paid ads', email: 'Email',
+  internal: 'Internal', unknown: 'Unknown', other: 'Other',
+};
+const MEDIA_NAMES = { video: 'Video', image: 'Image', gif: 'GIF' };
+const ERROR_NAMES = {
+  NO_MEDIA: 'No video/image in pin', PIN_NOT_FOUND: 'Pin deleted / not found', INVALID_URL: 'Not a Pinterest link',
+  COOLDOWN: 'Site in Pinterest cooldown', PINTEREST_BLOCKED: 'Pinterest refused', TIMEOUT: 'Timed out',
+  FETCH_FAILED: 'Other fetch error', RATE_LIMIT: 'Rate limited', OTHER: 'Other',
+};
+const LANG_NAMES = { en: 'English', pt: 'Português' };
+
+let rangeDays = Number(localStorage.getItem('kp-admin-days')) || 7;
+const fmt = (n) => (n == null ? '–' : Number(n).toLocaleString());
+const pct = (a, b) => (b ? Math.round((100 * a) / b) + '%' : '–');
+
+let regionNames = null;
+try { regionNames = new Intl.DisplayNames(['en'], { type: 'region' }); } catch (_) {}
+function countryName(cc) {
+  if (!cc || cc === '??') return 'Unknown';
+  const flag = String.fromCodePoint(...[...cc].map((c) => 0x1f1a5 + c.charCodeAt(0)));
+  let name = cc;
+  try { name = (regionNames && regionNames.of(cc)) || cc; } catch (_) {}
+  return `${flag} ${name}`;
+}
+
+function fmtUptime(sec) {
+  if (sec == null) return '–';
+  const d = Math.floor(sec / 86400), h = Math.floor((sec % 86400) / 3600), m = Math.floor((sec % 3600) / 60);
+  return d ? `${d}d ${h}h` : h ? `${h}h ${m}m` : `${m}m`;
+}
+
+// A list of [label, count] rows drawn as horizontal bars.
+function bars(el, rows, opts = {}) {
+  const node = typeof el === 'string' ? $(el) : el;
+  if (!rows || !rows.length) { node.innerHTML = '<div class="empty-sm">No data yet</div>'; return; }
+  const total = opts.total || rows.reduce((a, r) => a + r[1], 0);
+  const max = Math.max(...rows.map((r) => r[1]), 1);
+  node.innerHTML = rows.map(([k, n]) => {
+    const label = opts.label ? opts.label(k) : k;
+    const cls = opts.cls ? ' ' + opts.cls(k) : '';
+    return `<div class="bar-row" title="${esc(label)}: ${fmt(n)}">
+      <div class="bar-label">${esc(label)}</div>
+      <div class="bar-track"><div class="bar-fill${cls}" style="width:${Math.max(2, (100 * n) / max)}%"></div></div>
+      <div class="bar-n">${fmt(n)} <span class="muted">${pct(n, total)}</span></div>
+    </div>`;
+  }).join('');
+}
+
+// 24 cells, darker = more.
+function hours(el, map) {
+  const vals = Array.from({ length: 24 }, (_, h) => (map && map[h]) || 0);
+  const max = Math.max(...vals, 1);
+  $(el).innerHTML = vals.map((v, h) =>
+    `<div class="hr" title="${String(h).padStart(2, '0')}:00 – ${fmt(v)}"><div class="hr-cell" style="opacity:${v ? 0.15 + (0.85 * v) / max : 0.06}"></div><div class="hr-l">${h % 3 === 0 ? h : ''}</div></div>`
+  ).join('');
+}
+
+function chart(t, days) {
+  const el = $('chart');
+  // One day: page views per hour. Longer: one group of bars per day.
+  const pts = days === 1
+    ? Array.from({ length: 24 }, (_, h) => ({ label: String(h).padStart(2, '0') + ':00', views: t.hours[h] || 0 }))
+    : t.series.map((s) => ({ label: s.day.slice(5), ...s }));
+  const max = Math.max(...pts.map((p) => Math.max(p.views || 0, p.visitors || 0, p.downloads || 0)), 1);
+  const every = Math.ceil(pts.length / 15);
+  el.innerHTML = `<div class="chart-in">${pts.map((p, i) => `
+    <div class="col" title="${esc(p.label)}\nPage views: ${fmt(p.views)}${days === 1 ? '' : `\nVisitors: ${fmt(p.visitors)}\nLookups: ${fmt(p.lookups)}\nDownloads: ${fmt(p.downloads)}`}">
+      <div class="col-bars">
+        <div class="cb views" style="height:${(100 * (p.views || 0)) / max}%"></div>
+        ${days === 1 ? '' : `<div class="cb visitors" style="height:${(100 * (p.visitors || 0)) / max}%"></div>
+        <div class="cb dls" style="height:${(100 * (p.downloads || 0)) / max}%"></div>`}
+      </div>
+      <div class="col-l">${i % every === 0 ? esc(p.label) : ''}</div>
+    </div>`).join('')}</div>`;
+}
+
+async function loadAnalytics() {
+  const r = await fetch('/api/admin/analytics?days=' + rangeDays);
+  if (r.status === 401) return showLogin();
+  const a = await r.json();
+  const t = a.traffic, d = a.downloads;
+  const perDay = (n) => {
+    if (a.days === 1 || !n) return '';
+    const v = n / a.days;
+    return `≈ ${v >= 10 ? fmt(Math.round(v)) : v.toFixed(1)} per day`;
+  };
+
+  $('rangeNote').textContent = a.days === 1
+    ? `Today (${a.to}) · ${a.tz}`
+    : `${a.from} → ${a.to} · ${a.tz}`;
+
+  // KPIs
+  $('kVisitors').textContent = fmt(t.visitors);  $('kVisitorsD').textContent = a.days > 1 ? 'counted per day, summed' : '';
+  $('kViews').textContent    = fmt(t.views);     $('kViewsD').textContent = perDay(t.views);
+  $('kSessions').textContent = fmt(t.sessions);  $('kSessionsD').textContent = t.sessions ? `${t.pagesPerSession} pages per session` : '';
+  $('kLookups').textContent  = fmt(d.lookups);   $('kLookupsD').textContent = perDay(d.lookups);
+  $('kSuccess').textContent  = d.successRate == null ? '–' : d.successRate + '%';
+  $('kSuccessD').textContent = d.lookups ? `${fmt(d.lookupsOk)} of ${fmt(d.lookups)}` : '';
+  $('kDownloads').textContent = fmt(d.downloads); $('kDownloadsD').textContent = perDay(d.downloads);
+  const tLookups = t.sources.reduce((s, x) => s + x.lookups, 0);
+  $('kConv').textContent  = t.sessions ? fmt(Math.round((100 * tLookups) / t.sessions)) : '–';
+  $('kSpeed').textContent = d.avgLookupMs == null ? '–' : (d.avgLookupMs / 1000).toFixed(1) + 's';
+  $('kSpeedD').textContent = d.avgLookupMs == null ? 'no timed lookups yet' : 'server time per lookup';
+
+  chart(t, a.days);
+
+  // Overview cards
+  bars('ovSources', t.sources.filter((s) => s.sessions).map((s) => [s.cat, s.sessions]),
+    { label: (k) => SOURCE_NAMES[k] || k, cls: (k) => 'src-' + k });
+  bars('ovMedia', d.mediaTypes, { label: (k) => MEDIA_NAMES[k] || k });
+  bars('ovErrors', d.errors, { label: (k) => ERROR_NAMES[k] || k, cls: () => 'bad' });
+
+  // Sources table
+  const totalSessions = t.sessions || 0;
+  $('srcTable').innerHTML = t.sources.length ? t.sources.map((s) => `<tr>
+      <td><span class="src-chip src-${esc(s.cat)}">${esc(SOURCE_NAMES[s.cat] || s.cat)}</span></td>
+      <td class="num">${fmt(s.sessions)}</td>
+      <td class="num">${pct(s.sessions, totalSessions)}</td>
+      <td class="num">${fmt(s.lookups)}</td>
+      <td class="num">${fmt(s.lookupsOk)}</td>
+      <td class="num">${fmt(s.downloads)}</td>
+      <td class="num">${s.sessions ? (s.lookups / s.sessions).toFixed(2) : '–'}</td>
+    </tr>`).join('') : '<tr><td colspan="7" class="empty-sm">No visits recorded in this range yet.</td></tr>';
+
+  bars('tLabels', t.sourceLabels.map((s) => [`${SOURCE_NAMES[s.cat] || s.cat}: ${s.label}`, s.sessions]));
+  bars('tReferrers', t.referrers);
+  bars('tUtm', t.utm);
+  bars('tLanding', t.landing);
+  bars('tPages', t.pages);
+  bars('tCountries', t.countries, { label: countryName });
+  bars('tDevices', t.devices, { label: (k) => k[0].toUpperCase() + k.slice(1) });
+  bars('tBrowsers', t.browsers);
+  bars('tOs', t.os);
+  bars('tLangs', t.langs, { label: (k) => LANG_NAMES[k] || k });
+  hours('tHours', t.hours);
+  $('tzNote').textContent = `hours in ${a.tz}`;
+
+  const visits = a.recentVisits || [];
+  $('visitsEmpty').style.display = visits.length ? 'none' : 'block';
+  $('visitsBody').innerHTML = visits.map((v) => `<tr>
+      <td class="ts">${esc(new Date(v.ts).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit' }))}</td>
+      <td class="mono">${esc(v.page)}${v.first ? ' <span class="muted">(landing)</span>' : ''}</td>
+      <td><span class="src-chip src-${esc(v.source)}">${esc(SOURCE_NAMES[v.source] || v.source)}</span> <span class="muted">${esc(v.label === '(direct)' ? '' : v.label)}</span></td>
+      <td>${esc(countryName(v.country))}</td>
+      <td>${esc(v.device)} · ${esc(v.os)}</td>
+      <td>${esc(v.browser)}</td>
+    </tr>`).join('');
+
+  // Downloads tab
+  $('dLookups').textContent   = fmt(d.lookups);
+  $('dOk').textContent        = fmt(d.lookupsOk);
+  $('dDownloads').textContent = fmt(d.downloads);
+  $('dIPs').textContent       = fmt(d.uniqueIPs);
+  $('dRetries').textContent   = fmt(d.proxyRetries);
+  bars('dMedia', d.mediaTypes, { label: (k) => MEDIA_NAMES[k] || k });
+  bars('dQualities', d.qualities);
+  bars('dErrors', d.errors, { label: (k) => ERROR_NAMES[k] || k, cls: () => 'bad' });
+  hours('dHours', d.lookupHours);
+  $('dCoverage').textContent = a.days > 30 ? 'activity log keeps 30 days, so this covers the last 30' : '';
+  $('pinsEmpty').style.display = d.topPins.length ? 'none' : 'block';
+  $('pinsBody').innerHTML = d.topPins.map((p) => `<tr>
+      <td class="mono"><a href="https://www.pinterest.com/pin/${esc(p.pinId)}/" target="_blank" rel="noopener noreferrer">#${esc(p.pinId)}</a></td>
+      <td class="title">${esc(p.title || '—')}</td>
+      <td>${esc(MEDIA_NAMES[p.mediaType] || p.mediaType)}</td>
+      <td class="num">${fmt(p.lookups)}</td>
+      <td class="num">${fmt(p.downloads)}</td>
+    </tr>`).join('');
+}
+
+/* ── Tabs + range ──────────────────────────────────────────────────────── */
+function showTab(name) {
+  document.querySelectorAll('.tab').forEach((b) => b.setAttribute('aria-selected', String(b.dataset.tab === name)));
+  document.querySelectorAll('.tab-panel').forEach((p) => { p.hidden = p.dataset.panel !== name; });
+  try { localStorage.setItem('kp-admin-tab', name); } catch (_) {}
+}
+document.querySelectorAll('.tab').forEach((b) => b.addEventListener('click', () => showTab(b.dataset.tab)));
+document.querySelectorAll('[data-goto]').forEach((a) => a.addEventListener('click', (e) => { e.preventDefault(); showTab(a.dataset.goto); }));
+
+function setRange(days) {
+  rangeDays = days;
+  try { localStorage.setItem('kp-admin-days', String(days)); } catch (_) {}
+  document.querySelectorAll('.range-btn').forEach((b) => b.classList.toggle('active', Number(b.dataset.days) === days));
+}
+document.querySelectorAll('.range-btn').forEach((b) => b.addEventListener('click', () => {
+  setRange(Number(b.dataset.days));
+  loadAnalytics().catch(() => toast('Failed to load analytics', 'err'));
+}));
+setRange([1, 7, 30, 90].includes(rangeDays) ? rangeDays : 7);
+try { const t = localStorage.getItem('kp-admin-tab'); if (t && document.querySelector(`.tab[data-tab="${t}"]`)) showTab(t); } catch (_) {}
+
 async function loadAll() {
   try {
-    await Promise.all([loadSummary(), loadActivity(), loadMessages()]);
+    await Promise.all([loadSummary(), loadActivity(), loadMessages(), loadAnalytics()]);
   } catch (_) {
     toast('Failed to load admin data', 'err');
   }
