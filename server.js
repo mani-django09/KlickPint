@@ -267,6 +267,31 @@ app.use('/api', cors({
   },
 }));
 app.use(express.json({ limit: '10kb' }));  // prevent large body attacks
+
+// One URL per page. express.static answers /index.html, /about (via the
+// html extension option) and /pinterest-gif-downloader.html with the same
+// 200 page as the address the canonical tag names, so Google sees several
+// URLs carrying identical content. Send each alias to its canonical address
+// with a 301, keeping any query string.
+const PUBLIC_DIR = path.join(__dirname, 'public');
+const EXTENSIONLESS_PAGES = new Set(['/pinterest-gif-downloader', '/pinterest-image-downloader']);
+app.use((req, res, next) => {
+  if (req.method !== 'GET' && req.method !== 'HEAD') return next();
+  const p = req.path;
+  if (p.startsWith('/api/')) return next();
+  let to = null;
+  const idx = p.match(/^(.*\/)index(\.html)?$/);
+  if (idx) to = idx[1];
+  else if (p.endsWith('.html') && EXTENSIONLESS_PAGES.has(p.slice(0, -5))) to = p.slice(0, -5);
+  else if (!/\.[a-z0-9]+$/i.test(p) && !p.endsWith('/') && !EXTENSIONLESS_PAGES.has(p)) {
+    const file = path.normalize(path.join(PUBLIC_DIR, p + '.html'));
+    if (file.startsWith(PUBLIC_DIR + path.sep) && fs.existsSync(file)) to = p + '.html';
+  }
+  if (!to) return next();
+  const q = req.originalUrl.indexOf('?');
+  res.redirect(301, to + (q >= 0 ? req.originalUrl.slice(q) : ''));
+});
+
 app.use(express.static(path.join(__dirname, 'public'), {
   maxAge     : '1d',
   etag       : true,
