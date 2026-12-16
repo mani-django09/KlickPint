@@ -108,9 +108,15 @@ async function loadSummary() {
       `Last success: ${when(w.lastOkAt)}`,
       w.emailConfigured ? 'Email alerts: on' : 'Email alerts: OFF (set SMTP_USER/SMTP_PASS)',
     ].join('\n');
+    // One failed check is often Pinterest throttling us for a moment, so it
+    // is a warning; DOWN needs as many failures in a row as the alert email.
+    const failed = (n) => n === 1 ? '1 failed check' : `${n} failed checks`;
+    const why    = w.rateLimited ? `rate-limited (${failed(w.fails)})` : failed(w.fails);
     if (!w.checked)  ws.innerHTML = '<span class="dot wait"></span> Widget API: not checked yet';
     else if (w.ok)   ws.innerHTML = '<span class="dot ok"></span> Widget API OK';
-    else             ws.innerHTML = `<span class="dot down"></span> Widget API DOWN since ${esc(when(w.downSince))}`;
+    else if (w.fails < (w.failsToAlert || 2))
+                     ws.innerHTML = `<span class="dot warn"></span> Widget API: ${why}, retrying`;
+    else             ws.innerHTML = `<span class="dot down"></span> Widget API DOWN${w.rateLimited ? ' (rate-limited)' : ''} since ${esc(when(w.downSince))}`;
   }
 }
 

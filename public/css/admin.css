@@ -102,6 +102,7 @@ body{background:var(--bg-soft)}
 .pinterest-status .dot{width:8px;height:8px;border-radius:50%}
 .pinterest-status .dot.ok{background:var(--ok)}
 .pinterest-status .dot.down{background:var(--danger)}
+.pinterest-status .dot.warn{background:var(--warn)}
 .pinterest-status .dot.wait{background:#9ca3af}
 
 @media(max-width:640px){

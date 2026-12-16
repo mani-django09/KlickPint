@@ -2008,18 +2008,23 @@ const widgetHealth = {
   detail      : {},      // per kind: { ok, pin, error }
 };
 
+// rateLimited: every pin of this kind failed with HTTP 429, so Pinterest is
+// throttling us rather than refusing or changing the endpoint.
 async function probeKind(kind) {
   let lastErr = 'no pin configured';
+  let all429  = WIDGET_PROBES[kind].length > 0;
   for (const pinId of WIDGET_PROBES[kind]) {
     try {
       const w = await fetchViaWidget(pinId);
       if (kind === 'video' ? w.videos.length > 0 : !!w.thumbnail) return { ok: true, pin: pinId };
       lastErr = `pin ${pinId}: no ${kind} in response`;
+      all429  = false;
     } catch (e) {
       lastErr = `pin ${pinId}: ${e.response?.status ? 'HTTP ' + e.response.status : e.message}`;
+      if (e.response?.status !== 429) all429 = false;
     }
   }
-  return { ok: false, error: lastErr };
+  return { ok: false, error: lastErr, rateLimited: all429 };
 }
 
 async function sendOpsMail(subject, lines) {
@@ -2093,8 +2098,13 @@ setTimeout(runWidgetCheck, 60 * 1000).unref();          // first check 1 min aft
 setInterval(runWidgetCheck, WIDGET_CHECK_MS).unref();
 
 function widgetHealthView() {
+  const failed = Object.values(widgetHealth.detail).filter(d => d && !d.ok);
   return {
     ok       : widgetHealth.ok,
+    // The panel shows a warning, not DOWN, until this many checks in a row
+    // have failed: the same bar the alert email uses.
+    failsToAlert: WIDGET_FAILS_TO_ALERT,
+    rateLimited : failed.length > 0 && failed.every(d => d.rateLimited),
     checked  : widgetHealth.checkedAt > 0,
     checkedAt: widgetHealth.checkedAt || null,
     lastOkAt : widgetHealth.lastOkAt || null,
