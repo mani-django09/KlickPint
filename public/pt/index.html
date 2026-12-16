@@ -338,7 +338,7 @@
       <article class="feat">
         <div class="feat-ico v" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="4" y="10" width="16" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></svg></div>
         <h3>Sem conta, sem arquivos guardados</h3>
-        <p>Sem cadastro, sem perfil, e nenhum vídeo baixado fica no nosso servidor. Veja a nossa <a href="/privacy.html">Política de Privacidade</a> (em inglês) para saber exatamente o que guardamos.</p>
+        <p>Sem cadastro, sem perfil, e nenhum vídeo baixado fica no nosso servidor. A <a href="/pt/privacy.html">Política de Privacidade</a> lista exatamente o que guardamos e por quanto tempo.</p>
       </article>
 
       <article class="feat">
@@ -409,8 +409,8 @@
           </thead>
           <tbody>
             <tr><td><span class="fmt">MP4</span></td><td>HD · 720p</td><td>Vídeo + áudio (quando o pin tem som)</td><td>Celular, tablet, notebook, compartilhar</td><td><span class="pill pill-ok">Grátis</span></td></tr>
-            <tr><td><span class="fmt">JPG / PNG</span></td><td>Original</td><td>Imagem</td><td>Baixar imagem do Pinterest</td><td><span class="pill pill-ok">Grátis</span></td></tr>
-            <tr><td><span class="fmt">GIF</span></td><td>Original</td><td>Animação</td><td>Baixar GIF do Pinterest</td><td><span class="pill pill-ok">Grátis</span></td></tr>
+            <tr><td><span class="fmt">JPG / PNG</span></td><td>Original enviado</td><td>Imagem</td><td>Papel de parede, mood board, impressão (<a href="/pt/pinterest-image-downloader">baixar imagem</a>)</td><td><span class="pill pill-ok">Grátis</span></td></tr>
+            <tr><td><span class="fmt">GIF</span></td><td>Original enviado</td><td>Animação</td><td>Conversas e fóruns (<a href="/pt/pinterest-gif-downloader">baixar GIF</a>)</td><td><span class="pill pill-ok">Grátis</span></td></tr>
           </tbody>
         </table>
       </div>
@@ -448,7 +448,7 @@
     <div class="faq" style="margin-inline:auto">
       <details>
         <summary>Como baixar vídeo do Pinterest?</summary>
-        <div class="a">Copie o link do pin no Pinterest, cole no campo acima, escolha a qualidade (720p HD na maioria dos pins) e toque no botão de download. O vídeo é salvo em MP4 no seu dispositivo em poucos segundos.</div>
+        <div class="a">Copie o link do pin, cole no campo acima e toque em <strong>Baixar Vídeo</strong>. Em uns 4 segundos aparece o botão <strong>720p</strong>; toque nele e o MP4 é salvo com o título do pin no nome, por exemplo <code>klickpint-receita-de-bolo-720p.mp4</code>, o que facilita achar o arquivo depois.</div>
       </details>
       <details>
         <summary>O KlickPint é grátis mesmo? Qual é a pegadinha?</summary>
@@ -464,7 +464,7 @@
       </details>
       <details>
         <summary>Dá para baixar imagens e GIFs do Pinterest também?</summary>
-        <div class="a">Sim. Cole o link de um pin de imagem ou GIF e o KlickPint oferece o arquivo original, além de um tamanho menor quando o Pinterest tiver um. Vídeos, imagens e GIFs usam o mesmo campo.</div>
+        <div class="a">Sim, no mesmo campo. Num pin de imagem você recebe o arquivo original enviado (no nosso teste, um PNG de 1000 × 1500 e 456 KB, contra 736 × 1104 no app). Num pin de GIF você recebe o .gif animado, não a prévia parada. Mais detalhes nas páginas para <a href="/pt/pinterest-image-downloader">baixar imagem</a> e <a href="/pt/pinterest-gif-downloader">baixar GIF</a> do Pinterest.</div>
       </details>
       <details>
         <summary>Preciso de aplicativo, conta ou login?</summary>
@@ -496,7 +496,7 @@
     <div class="editorial">
       <h2>Por que usar o KlickPint para baixar vídeos do Pinterest</h2>
 
-      <p>O Pinterest deixa você salvar um pin numa pasta, mas na maioria dos pins não dá nenhum jeito de guardar o arquivo. O KlickPint recebe o link de um pin e devolve o arquivo que o Pinterest guarda para ele: um MP4 para pins de vídeo, a imagem original enviada para pins de imagem e o <code>.gif</code> de verdade para pins animados. A ferramenta é feita e mantida por um desenvolvedor independente, <a href="/about.html">Manikant Yadav</a>.</p>
+      <p>O Pinterest deixa você salvar um pin numa pasta, mas na maioria dos pins não dá nenhum jeito de guardar o arquivo. O KlickPint recebe o link de um pin e devolve o arquivo que o Pinterest guarda para ele: um MP4 para pins de vídeo, a imagem original enviada para pins de imagem e o <code>.gif</code> de verdade para pins animados. A ferramenta é feita e mantida por um desenvolvedor independente, <a href="/pt/about.html">Manikant Yadav</a>.</p>
 
       <h3>O que acontece quando você cola um link</h3>
       <p>Primeiro o servidor tira o ID do pin do seu link. Num link curto pin.it, ele segue os redirecionamentos do próprio Pinterest, um por vez, e nunca sai dos domínios do Pinterest. Depois pede ao Pinterest os dados públicos daquele pin. Desde dezembro de 2026, a única fonte que ainda responde sem login são os dados do widget de incorporação do Pinterest, o mesmo que outros sites usam para mostrar um pin. Para um pin de vídeo, esses dados trazem um MP4 em 720p. Para um pin de imagem, trazem cópias reduzidas, e o KlickPint procura na pasta <code>/originals/</code> do Pinterest o arquivo que foi realmente enviado.</p>
@@ -521,7 +521,7 @@
       <p>O Pinterest muda os sistemas dele sem aviso. Em dezembro de 2026, duas das três fontes que o KlickPint usava pararam de responder de um dia para o outro. Agora a ferramenta testa a fonte que sobrou ao longo do dia e nos avisa quando ela falha, então ficamos sabendo no mesmo dia, e não semanas depois por reclamações.</p>
 
       <h3>Uma nota sobre direitos autorais</h3>
-      <p>O KlickPint é uma ferramenta para salvar conteúdo que você tem o direito de salvar: seus próprios pins ou vídeos que você guarda para assistir offline. Os criadores são donos do que fazem. Não reposte, não monetize e não remova os créditos. Se você é titular de direitos e precisa remover algo, nossa <a href="/dmca.html">página de DMCA</a> (em inglês) explica como falar com a gente.</p>
+      <p>O KlickPint é uma ferramenta para salvar conteúdo que você tem o direito de salvar: seus próprios pins ou vídeos que você guarda para assistir offline. Os criadores são donos do que fazem. Não reposte, não monetize e não remova os créditos. Se você é titular de direitos e precisa remover algo, nossa <a href="/pt/dmca.html">página de DMCA</a> explica o que incluir na notificação.</p>
     </div>
   </div>
 </section>
