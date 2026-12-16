@@ -828,6 +828,17 @@ async function fetchViaHTML(cleanUrl) {
   return result;
 }
 
+const NAMED_ENTITIES = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ' };
+function decodeEntities(s) {
+  return String(s).replace(/&(#x[0-9a-f]+|#\d+|[a-z]+);/gi, (m, e) => {
+    if (e[0] === '#') {
+      const cp = e[1] === 'x' || e[1] === 'X' ? parseInt(e.slice(2), 16) : parseInt(e.slice(1), 10);
+      return Number.isFinite(cp) && cp > 0 && cp <= 0x10FFFF ? String.fromCodePoint(cp) : m;
+    }
+    return NAMED_ENTITIES[e.toLowerCase()] ?? m;
+  });
+}
+
 // ── Widget API (last fallback) ─────────────────────────────────────────────
 // As of Dec 2026 Pinterest answers logged-out server requests with 403 on
 // the resource API, and the pin page HTML no longer carries og:image or any
@@ -849,13 +860,18 @@ async function fetchViaWidget(pinId) {
   );
 
   const pin = resp.data?.data?.[0];
-  const result = { videos: [], title: '', thumbnail: '', isVideo: false };
+  const result = { videos: [], title: '', thumbnail: '', isVideo: false, duration: 0 };
   if (!pin || String(pin.id) !== String(pinId)) return result;
 
   extractVideosFromObj(pin, result.videos);
   result.videos  = deduplicateAndSort(result.videos);
+  // is_video is false even for real video pins here; a video URL is the proof.
   result.isVideo = !!pin.is_video || result.videos.length > 0;
-  result.title   = (pin.title || pin.description || '').trim();
+  // This endpoint HTML-escapes text ("&#128058;" for an emoji). The client
+  // shows the title with textContent, so decoding it here is safe.
+  result.title   = decodeEntities(pin.title || pin.description || '').trim();
+  result.duration = Object.values(pin.videos?.video_list || {})
+    .map(v => Number(v?.duration) || 0).find(d => d > 0) || 0;
 
   const imgs = pin.images || {};
   const best = Object.values(imgs)
@@ -1051,6 +1067,7 @@ async function getPinInfo(rawUrl) {
           qualities = w.videos;
           mediaType = 'video';
           thumbnail = w.thumbnail || thumbnail;
+          duration  = w.duration || duration;
           recordPinterestSuccess();
         } else if (w.thumbnail && !w.isVideo) {
           thumbnail = w.thumbnail;
