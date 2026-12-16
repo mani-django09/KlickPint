@@ -256,7 +256,7 @@
       <article class="feat">
         <div class="feat-ico g" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="5" y="5" width="14" height="14" rx="2"/><path d="M9 12h6"/></svg></div>
         <h3>Medium, 736 px</h3>
-        <p>When the original is bigger, you also get Pinterest's 736 px copy. Good enough for a chat or a quick reference, and a much smaller file.</p>
+        <p>When the upload is wider than 736 px, you also get Pinterest's 736 px copy. In our test pin that was 65 KB instead of 456 KB, which is plenty for a chat or a mood board.</p>
       </article>
       <article class="feat">
         <div class="feat-ico b" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7L11.7 5.3"/><path d="M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7L12.3 18.7"/></svg></div>
@@ -302,6 +302,20 @@
         <img src="/blog/img/pinterest-image-sizes-v2.svg" alt="Bar chart comparing Pinterest's 236, 474 and 736 pixel image copies with a much wider original upload" width="720" height="600" loading="lazy" decoding="async" style="display:block;width:100%;max-width:560px;height:auto;margin:0 auto;border:1px solid var(--line);border-radius:14px;background:#fff">
       </figure>
       <p>KlickPint reads the pin's data and goes straight to the original. If the original still turns out small, that is what the creator uploaded, and there is nothing larger anywhere. Our <a href="/blog/save-pinterest-images-gifs-full-quality.html">full guide to Pinterest image sizes</a> also shows how to find the original by hand on a computer.</p>
+
+      <h3>A real example</h3>
+      <p>We pulled every copy Pinterest keeps of one public pin, a linen-pants product photo, on 16 December 2026:</p>
+      <div class="tbl-wrap"><div class="tbl-scroll"><table>
+        <thead><tr><th scope="col">Copy</th><th scope="col">Where you see it</th><th scope="col">Pixels</th><th scope="col">File</th></tr></thead>
+        <tbody>
+          <tr><td>236x</td><td>Home feed grid</td><td>236 × 354</td><td>JPG, 13 KB</td></tr>
+          <tr><td>474x</td><td>Grid on larger screens</td><td>474 × 711</td><td>JPG, 36 KB</td></tr>
+          <tr><td>736x</td><td>The opened pin</td><td>736 × 1104</td><td>JPG, 65 KB</td></tr>
+          <tr><td>Original</td><td>Nowhere in the app</td><td>1000 × 1500</td><td>PNG, 456 KB</td></tr>
+        </tbody>
+      </table></div></div>
+      <p>The original has 85% more pixels than the opened pin, and it's a lossless PNG. Pinterest turns every copy it shows you into a JPG. That's where the soft edges around text and logos come from.</p>
+      <p>Not every pin has a bigger file waiting. Another pin we tested was uploaded at 723 × 900, so its "original" and its 736 px copy were the same 105 KB file. KlickPint then shows only the Original button.</p>
     </div>
   </div>
 </section>

@@ -327,27 +327,27 @@
   <div class="wrap">
     <div class="sec-head center">
       <span class="eyebrow">Why KlickPint</span>
-      <h2>Built for people who just want their video</h2>
-      <p>One job, done properly. You get the file without upsells or a five-step funnel.</p>
+      <h2>What to expect when you paste a link</h2>
+      <p>These numbers come from our own test run on 16 December 2026, not from a feature list.</p>
     </div>
 
     <div class="feat-grid">
       <article class="feat">
         <div class="feat-ico" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M13 2 4.5 13.5H11l-1 8.5 8.5-11.5H12z"/></svg></div>
-        <h3>Fast</h3>
-        <p>Most links are ready in a few seconds. A pin someone fetched recently is cached, so it comes back almost instantly.</p>
+        <h3>About 2 to 4 seconds</h3>
+        <p>Image and GIF pins took about 2 seconds in our tests, video pins about 4. If someone looked up the same pin in the last 30 minutes, it comes back from our cache almost instantly.</p>
       </article>
 
       <article class="feat">
         <div class="feat-ico g" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="2" y="5" width="20" height="14" rx="3"/><path d="m10 9.5 5 2.5-5 2.5z"/></svg></div>
-        <h3>HD, no paywall</h3>
-        <p>You get the best version Pinterest makes available, which today is 720p HD for video pins, with nothing locked behind a paywall.</p>
+        <h3>720p HD, no paywall</h3>
+        <p>Video pins come back as one 720p MP4, the version Pinterest gives out today. A 12-second clip was 1.8 MB, a longer clip 8.8 MB. There is no paid tier, so nothing is held back for one.</p>
       </article>
 
       <article class="feat">
         <div class="feat-ico b" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7L11.7 5.3"/><path d="M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7L12.3 18.7"/></svg></div>
         <h3>Any Pinterest link</h3>
-        <p>Full pin URLs, short pin.it links, app share links. Paste whatever you copied and we resolve it.</p>
+        <p>Full pin URLs, pin.it short links from the app, links with the pin's title in them (<code>/pin/easy-pasta--7397…/</code>) and regional sites like br.pinterest.com. You don't have to clean the link up first.</p>
       </article>
 
       <article class="feat">
@@ -358,8 +358,8 @@
 
       <article class="feat">
         <div class="feat-ico" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="6" y="2" width="12" height="20" rx="3"/><path d="M11 18.5h2"/></svg></div>
-        <h3>Made for mobile</h3>
-        <p>The layout, the paste button and the download flow are all tuned for a phone browser first.</p>
+        <h3>Clear errors, not a spinner</h3>
+        <p>If the link points to a board or profile, the pin was deleted, or it's private or text-only, you get a message saying which. You never get a fake "download" of the wrong file.</p>
       </article>
 
       <article class="feat">
@@ -376,8 +376,8 @@
   <div class="wrap">
     <div class="sec-head center">
       <span class="eyebrow">How it works</span>
-      <h2>Four steps, about ten seconds</h2>
-      <p>No tutorial needed, but here it is anyway.</p>
+      <h2>From pin to MP4 in four steps</h2>
+      <p>On a phone, step one happens in the Pinterest app and the rest happen here.</p>
     </div>
 
     <div class="steps">
@@ -391,11 +391,11 @@
       </article>
       <article class="step">
         <h3>Pick a quality</h3>
-        <p>Video pins come as a 720p HD MP4. Image pins offer the original file and a smaller copy.</p>
+        <p>Video pins show a 720p button. Image pins show Original, plus Medium when the upload is larger than 736 px.</p>
       </article>
       <article class="step">
-        <h3>Save and watch</h3>
-        <p>The MP4 lands in your Downloads folder. Yours offline, forever, no expiry.</p>
+        <h3>Find the file</h3>
+        <p>On Android and computers it goes to Downloads. On iPhone, Safari puts it in Files, and you move it to Photos from there.</p>
       </article>
     </div>
   </div>
@@ -439,7 +439,7 @@
     <div class="sec-head center">
       <span class="eyebrow">FAQ</span>
       <h2>Frequently asked questions</h2>
-      <p>Straight answers to what people ask.</p>
+      <p>Including what KlickPint can't do.</p>
     </div>
 
     <div class="faq" style="margin-inline:auto">
@@ -489,26 +489,32 @@
     <div class="editorial">
       <h2>About KlickPint and how it works</h2>
 
-      <p>If you've spent any time on Pinterest you know the feeling: you find a recipe tutorial, a satisfying craft clip, or a short film that stops you mid-scroll, and then you realise there's no download button. Pinterest doesn't offer one for most content. That gap is exactly what KlickPint fills.</p>
-
-      <p>We built it to be the tool we wanted to exist: simple, quick, and free without strings. Paste a URL, get your video. No multi-step account setup, no daily caps, no quality hidden behind a paywall.</p>
+      <p>Pinterest lets you save a pin to a board, but for most pins it gives you no way to keep the file itself. KlickPint takes a pin link and returns the file Pinterest stores for it: an MP4 for video pins, the original upload for image pins, and the real <code>.gif</code> for animated ones. It is built and run by one developer, <a href="/about.html">Manikant Yadav</a>.</p>
 
       <h3>What happens when you paste a link</h3>
-      <p>KlickPint's server asks Pinterest's own API for that pin's video data, the same data Pinterest uses to play the clip in your browser. We read the list of available qualities and show it to you. When you pick one, the file streams from Pinterest's CDN to your device, and we never save the video itself. We do keep a lightweight record of the request (pin ID, timestamp, IP, whether it succeeded) for 30 days to catch abuse and debug Pinterest blocking us; full details are in our <a href="/privacy.html">Privacy Policy</a>.</p>
+      <p>The server first takes the pin ID out of your link. For a pin.it short link it follows Pinterest's own redirects, one hop at a time, and refuses to leave Pinterest's domains. Then it asks Pinterest for that pin's public data. Since December 2026 the only source that still answers without a login is the data behind Pinterest's embed widget, the one other websites use to show a pin. For a video pin that data lists a 720p MP4. For an image pin it lists resized copies, so KlickPint checks Pinterest's <code>/originals/</code> folder to find the file that was actually uploaded.</p>
+      <p>The download itself goes from Pinterest's servers to your device, and we never save the file. We do keep a short record of each request (pin ID, time, IP, whether it worked) for 30 days to stop abuse and to notice when Pinterest blocks us. Our <a href="/privacy.html">Privacy Policy</a> lists all of it.</p>
 
       <h3>Every Pinterest URL format works</h3>
       <ul>
         <li>Standard pin URLs: <code>pinterest.com/pin/123456789/</code></li>
         <li>Short links: <code>pin.it/AbCdEf</code></li>
         <li>Regional domains: <code>pinterest.co.uk</code>, <code>pinterest.de</code>, <code>in.pinterest.com</code></li>
+        <li>Links with the pin title in them: <code>pinterest.com/pin/easy-pasta--123456789/</code></li>
         <li>Share links copied straight out of the mobile app</li>
       </ul>
 
       <h3>How KlickPint pays for itself</h3>
       <p>KlickPint is free to use and is supported by Google AdSense advertising, which sets its own cookies. We also use Google Analytics to understand traffic, and keep a minimal, time-limited request log for abuse prevention. All of it is detailed in our <a href="/privacy.html">Privacy Policy</a>, along with how to opt out. We never sell your data, and no video files are ever saved.</p>
 
-      <h3>How KlickPint compares</h3>
-      <p>A lot of similar tools put HD behind a paywall, or bury the download button under pop-ups that take longer to close than the download takes to finish. KlickPint gives you the best quality Pinterest makes available with no paywall and no gates, today and a year from now.</p>
+      <h3>What KlickPint can't do</h3>
+      <ul>
+        <li><strong>Private pins and secret boards.</strong> Those need a Pinterest login, and we never ask for yours.</li>
+        <li><strong>Whole boards.</strong> One pin at a time, on purpose.</li>
+        <li><strong>Every slide of a carousel.</strong> You get the cover image only.</li>
+        <li><strong>Video above 720p.</strong> Pinterest's public data doesn't include it right now. If that changes, extra quality buttons appear automatically.</li>
+      </ul>
+      <p>Pinterest changes its systems without notice. In December 2026 two of the three sources KlickPint read from stopped answering overnight. The tool now runs a health check on the remaining one throughout the day and alerts us when it fails, so we find out the same day, not from complaints weeks later.</p>
 
       <h3>A note on copyright</h3>
       <p>KlickPint is a tool for saving content you have the right to save: your own pins, or clips you're keeping for personal offline viewing. Creators own their work. Don't re-upload it, don't monetise it, and don't strip credit. If you're a rights holder and something needs to come down, our <a href="/dmca.html">DMCA page</a> explains exactly how to reach us.</p>

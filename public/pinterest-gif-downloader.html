@@ -289,8 +289,8 @@
         <p>GIF saves the original animation. A quality like 720p saves an MP4.</p>
       </article>
       <article class="step">
-        <h3>Share it</h3>
-        <p>Send it in a chat, drop it in a slide, or keep it for reference.</p>
+        <h3>Check that it moves</h3>
+        <p>Open the file. A real GIF animates in your browser or Photos. If it sits still, you saved the preview frame instead.</p>
       </article>
     </div>
   </div>
@@ -337,7 +337,8 @@
       <p><code>ffmpeg -i pin.mp4 -vf "fps=15,scale=480:-1:flags=lanczos,split[a][b];[a]palettegen[p];[b][p]paletteuse" pin.gif</code></p>
 
       <h3>Why a GIF you saved isn't moving</h3>
-      <p>Long-pressing an animated pin in the grid and choosing "Save image" often saves the still preview frame as a JPG, not the animation. Paste the pin's link here instead and you'll get the moving file. For the same reason, images saved from the grid tend to be small; our <a href="/pinterest-image-downloader">Pinterest image downloader</a> explains how to get the original size.</p>
+      <p>Long-pressing an animated pin and choosing "Save image" usually gives you Pinterest's preview frame, not the animation. We checked one GIF pin on 16 December 2026: the original was a 750 × 375 GIF with 78 frames, 2.3 MB. The 736 px copy Pinterest shows in the app was a 45 KB still JPG. Paste the pin's link here instead and you get the 2.3 MB file that actually moves.</p>
+      <p>The same thing happens with ordinary photos: copies saved from the app are smaller than the upload. Our <a href="/pinterest-image-downloader">Pinterest image downloader</a> explains how to get the original size.</p>
     </div>
   </div>
 </section>

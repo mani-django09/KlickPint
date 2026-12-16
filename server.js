@@ -1369,6 +1369,14 @@ async function getPinInfo(rawUrl) {
     const tsz = Date.now();
     await addFileSizes(qualities);
     tm.sizes = Date.now() - tsz;
+    // An upload no wider than 736 px has no separate medium copy: the 736x
+    // URL serves the same bytes as /originals/. Don't offer two buttons for
+    // one file. Only when both sizes are known (the size lookup is time-boxed).
+    const orig = result.qualities.find(q => q.label === 'Original');
+    const mid  = result.qualities.find(q => q.label === 'Medium');
+    if (orig && mid && orig.size > 0 && orig.size === mid.size) {
+      result.qualities = result.qualities.filter(q => q !== mid);
+    }
     cacheSet(pinId, result);
     console.log(`[Cache SET] pin/${pinId} — ${qualities.length} qualities`);
   }
