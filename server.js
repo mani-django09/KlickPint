@@ -828,6 +828,43 @@ async function fetchViaHTML(cleanUrl) {
   return result;
 }
 
+// ── Widget API (last fallback) ─────────────────────────────────────────────
+// As of Dec 2026 Pinterest answers logged-out server requests with 403 on
+// the resource API, and the pin page HTML no longer carries og:image or any
+// pin data (it is loaded client-side), so both methods above come back empty
+// for every pin. The public embed endpoint behind Pinterest's own pin widget
+// still returns the pin's title and resized images (236x/564x) with no
+// cookies or tokens; findOriginalImage() turns those into the /originals/
+// file. Video pins: it is not yet confirmed whether this endpoint includes
+// video URLs, so any video_list found is used, and a pin flagged as video
+// without one returns nothing rather than offering its cover image as the
+// "download".
+async function fetchViaWidget(pinId) {
+  const resp = await withRetry(() =>
+    axios.get('https://widgets.pinterest.com/v3/pidgets/pins/info/', {
+      params : { pin_ids: pinId },
+      timeout: 8000,
+      headers: { 'User-Agent': randomUA(), 'Accept': 'application/json' },
+    })
+  );
+
+  const pin = resp.data?.data?.[0];
+  const result = { videos: [], title: '', thumbnail: '', isVideo: false };
+  if (!pin || String(pin.id) !== String(pinId)) return result;
+
+  extractVideosFromObj(pin, result.videos);
+  result.videos  = deduplicateAndSort(result.videos);
+  result.isVideo = !!pin.is_video || result.videos.length > 0;
+  result.title   = (pin.title || pin.description || '').trim();
+
+  const imgs = pin.images || {};
+  const best = Object.values(imgs)
+    .filter(i => i?.url)
+    .sort((a, b) => (b.width || 0) - (a.width || 0))[0];
+  result.thumbnail = best?.url || '';
+  return result;
+}
+
 // ── Image / GIF pins ───────────────────────────────────────────────────────
 function extFromUrl(url, fallback) {
   const m = String(url).split('?')[0].match(/\.([a-z0-9]{2,4})$/i);
@@ -978,6 +1015,9 @@ async function getPinInfo(rawUrl) {
     if (e.code !== 'API_SKIPPED') console.warn('[API fail]', e.message);
     tm.apiFail = Date.now() - t0 - tm.resolve;
     const th = Date.now();
+    // Started alongside the HTML scrape, not after it: the scrape currently
+    // comes back empty for every pin, and waiting on it first added ~2s.
+    const widgetP = fetchViaWidget(pinId).then(w => ({ w }), err => ({ err }));
     try {
       const scraped = await fetchViaHTML(cleanUrl);
       qualities = scraped.videos;
@@ -999,6 +1039,34 @@ async function getPinInfo(rawUrl) {
       console.error('[HTML fail]', e2.message);
     }
     tm.html = Date.now() - th;
+
+    // Both above came back empty: try the public widget endpoint.
+    if (!qualities.length) {
+      const tw = Date.now();
+      try {
+        const { w, err } = await widgetP;
+        if (err) throw err;
+        title = w.title || title;
+        if (w.videos.length) {
+          qualities = w.videos;
+          mediaType = 'video';
+          thumbnail = w.thumbnail || thumbnail;
+          recordPinterestSuccess();
+        } else if (w.thumbnail && !w.isVideo) {
+          thumbnail = w.thumbnail;
+          if (!w.title) title = 'Pinterest Image';
+          const img = await findOriginalImage(w.thumbnail);
+          qualities = img.qualities;
+          mediaType = img.mediaType;
+          recordPinterestSuccess();
+        } else if (w.isVideo) {
+          console.warn(`[Widget] pin/${pinId} is a video but no video URL was returned`);
+        }
+      } catch (e3) {
+        console.error('[Widget fail]', e3.message);
+      }
+      tm.widget = Date.now() - tw;
+    }
   }
 
   if (mediaType === 'video') qualities = deduplicateAndSort(qualities);
