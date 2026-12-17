@@ -18,6 +18,7 @@ const STRINGS = {
     sub: { '1080p': 'Full HD', '720p': 'HD Ready', '480p': 'Standard', '360p': 'Data saver', HD: 'High quality' },
     previewNA: 'Preview unavailable for this video', untitled: 'Pinterest Video', thumbAlt: 'thumbnail',
     fullHd: 'Full HD available', hd: 'HD available', image: 'Image',
+    maybeVideo: 'Pinterest is busy, so we could only get this pin\'s image. If it is a video, try again in a minute to get the video.',
     chooseQ: 'Choose a quality', chooseS: 'Choose a size',
     options: (n) => n + (n === 1 ? ' option' : ' options'),
     video: 'Video', animated: 'Animated',
@@ -39,6 +40,7 @@ const STRINGS = {
     sub: { '1080p': 'Full HD', '720p': 'HD', '480p': 'Padrão', '360p': 'Economia de dados', HD: 'Alta qualidade' },
     previewNA: 'Prévia indisponível para este vídeo', untitled: 'Vídeo do Pinterest', thumbAlt: 'miniatura',
     fullHd: 'Full HD disponível', hd: 'HD disponível', image: 'Imagem',
+    maybeVideo: 'O Pinterest está ocupado, então só conseguimos a imagem deste pin. Se ele for um vídeo, tente de novo em um minuto para baixar o vídeo.',
     chooseQ: 'Escolha a qualidade', chooseS: 'Escolha o tamanho',
     options: (n) => n + (n === 1 ? ' opção' : ' opções'),
     video: 'Vídeo', animated: 'Animado',
@@ -239,6 +241,20 @@ function render(d) {
   $('resultTags').innerHTML =
     '<span class="pill pill-brand">Pinterest</span>' +
     tags.map(([cls, txt]) => `<span class="pill ${cls}">${esc(txt)}</span>`).join('');
+
+  /* Only Pinterest's oEmbed answered, which can't tell a video pin from an
+     image pin: say so, so a video pin's still image isn't taken as all
+     there is. Created here rather than in each page's markup. */
+  let note = $('resultNote');
+  if (!note) {
+    note = document.createElement('p');
+    note.id = 'resultNote';
+    note.className = 'result-note';
+    note.setAttribute('role', 'status');
+    $('resultTags').after(note);
+  }
+  note.textContent = d.maybeVideo ? T.maybeVideo : '';
+  note.hidden = !d.maybeVideo;
 
   /* thumbnail */
   const img   = $('thumbImg');

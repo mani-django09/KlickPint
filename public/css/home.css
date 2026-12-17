@@ -372,3 +372,5 @@ tbody tr:hover td{background:var(--bg-sunk)}
 /* Guide cards on the homepage reuse .feat as links */
 a.feat{display:block;color:inherit;text-decoration:none}
 a.feat h3{color:var(--text)}
+.result-note{margin:8px 0 0;font-size:.8rem;line-height:1.45;color:var(--warn);background:var(--warn-soft);border:1px solid var(--warn);border-radius:8px;padding:6px 10px}
+.result-note[hidden]{display:none}

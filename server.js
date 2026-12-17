@@ -1285,6 +1285,7 @@ async function getPinInfo(rawUrl) {
     return cached;
   }
   let title = 'Pinterest Video', thumbnail = '', qualities = [], duration = 0, mediaType = 'video';
+  let maybeVideo = false;   // only oEmbed answered: can't tell video from image
 
   try {
     const ta = Date.now();
@@ -1317,8 +1318,9 @@ async function getPinInfo(rawUrl) {
     if (e.code !== 'API_SKIPPED') console.warn('[API fail]', e.message);
     tm.apiFail = Date.now() - t0 - tm.resolve;
     const th = Date.now();
-    try {
-      const scraped = await fetchViaHTML(cleanUrl);
+    // Fill in the result from a pin page (www or a regional mirror).
+    const usePage = async (pageUrl) => {
+      const scraped = await fetchViaHTML(pageUrl);
       qualities = scraped.videos;
       title     = scraped.title     || title;
       thumbnail = scraped.thumbnail || thumbnail;
@@ -1334,7 +1336,14 @@ async function getPinInfo(rawUrl) {
         // 429/403 failure counter.
         recordPinterestSuccess();
       }
+    };
+    // Errored, as opposed to answering without media: only then is another
+    // copy of the same page worth asking (below).
+    let pageErrored = false;
+    try {
+      await usePage(cleanUrl);
     } catch (e2) {
+      pageErrored = true;
       console.error('[HTML fail]', e2.message);
     }
     tm.html = Date.now() - th;
@@ -1372,12 +1381,27 @@ async function getPinInfo(rawUrl) {
       tm.widget = Date.now() - tw;
     }
 
+    // The www page errored (429, timeout) and the widget had nothing: ask a
+    // regional copy of the same page. in.pinterest.com serves the full pin
+    // page, video URLs included, on its own hostname (no redirect to www).
+    if (!qualities.length && pageErrored) {
+      const tr = Date.now();
+      try {
+        await usePage(`https://in.pinterest.com/pin/${pinId}/`);
+        if (qualities.length) console.log(`[Mirror] pin/${pinId} served from in.pinterest.com`);
+      } catch (e5) {
+        console.error('[Mirror fail]', e5.message);
+      }
+      tm.mirror = Date.now() - tr;
+    }
+
     // Last resort, only when the widget could not answer at all (429,
     // timeout): oEmbed is a separate endpoint with its own limit. It gives
     // a 236x thumbnail of the pin, which findOriginalImage() turns into the
-    // original. It says nothing about video, so a video pin that reaches
-    // this point gets its cover image; if the widget did answer, it already
-    // decided whether this pin is a video and oEmbed adds nothing.
+    // original. It says nothing about video, so the result is marked
+    // maybeVideo: the page tells the visitor a video pin needs a retry, and
+    // it is not cached, so that retry asks Pinterest again. If the widget
+    // did answer, it already decided whether this pin is a video.
     if (!qualities.length && !widgetAnswered) {
       const to = Date.now();
       try {
@@ -1388,6 +1412,7 @@ async function getPinInfo(rawUrl) {
           const img = await findOriginalImage(o.thumbnail);
           qualities = img.qualities;
           mediaType = img.mediaType;
+          maybeVideo = mediaType === 'image';
           if (!o.title) title = mediaType === 'gif' ? 'Pinterest GIF' : 'Pinterest Image';
           console.log(`[oEmbed] pin/${pinId} served from oEmbed`);
           recordPinterestSuccess();
@@ -1409,6 +1434,7 @@ async function getPinInfo(rawUrl) {
     thumbnail,
     duration : formatDuration(normalizeDuration(duration)),
     qualities,
+    ...(maybeVideo && { maybeVideo: true }),
   };
 
   // ── Cache result for 30 min ───────────────────────────────────────────
@@ -1424,8 +1450,12 @@ async function getPinInfo(rawUrl) {
     if (orig && mid && orig.size > 0 && orig.size === mid.size) {
       result.qualities = result.qualities.filter(q => q !== mid);
     }
-    cacheSet(pinId, result);
-    console.log(`[Cache SET] pin/${pinId} — ${qualities.length} qualities`);
+    // A maybe-video answer isn't cached: the visitor's retry must reach
+    // Pinterest again to get the video, not this still image for 30 min.
+    if (!result.maybeVideo) {
+      cacheSet(pinId, result);
+      console.log(`[Cache SET] pin/${pinId} — ${qualities.length} qualities`);
+    }
   }
 
   tm.total = Date.now() - t0;
