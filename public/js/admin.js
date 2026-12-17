@@ -94,13 +94,18 @@ async function loadSummary() {
     st.innerHTML = `<span class="dot down"></span> Cooling down (${s.pinterestHealth.cooldownLeft}s left)`;
   }
 
-  // Scheduled check of the widget API, the one source of pin data that
-  // still works. Hover shows the per-kind detail and the email setup.
-  const w  = s.widgetHealth;
+  // Scheduled check of the two sources of pin data that still work: the pin
+  // page and the widget API. Downloads are OK while either delivers. Hover
+  // shows each source per kind, and the email setup.
+  const w  = s.downloadHealth;
   const ws = $('widgetStatus');
   if (w) {
     const when = (t) => t ? new Date(t).toLocaleString() : 'never';
-    const kind = (k) => w.detail && w.detail[k] ? (w.detail[k].ok ? 'OK' : w.detail[k].error) : 'not checked';
+    const src  = (r) => !r ? '?' : r.ok ? 'OK' : r.error;
+    const kind = (k) => {
+      const d = w.detail && w.detail[k];
+      return d ? `page ${src(d.html)} · widget ${src(d.widget)}` : 'not checked';
+    };
     ws.title = [
       `Image: ${kind('image')}`,
       `Video: ${kind('video')}`,
@@ -112,11 +117,13 @@ async function loadSummary() {
     // is a warning; DOWN needs as many failures in a row as the alert email.
     const failed = (n) => n === 1 ? '1 failed check' : `${n} failed checks`;
     const why    = w.rateLimited ? `rate-limited (${failed(w.fails)})` : failed(w.fails);
-    if (!w.checked)  ws.innerHTML = '<span class="dot wait"></span> Widget API: not checked yet';
-    else if (w.ok)   ws.innerHTML = '<span class="dot ok"></span> Widget API OK';
+    if (!w.checked)  ws.innerHTML = '<span class="dot wait"></span> Downloads: not checked yet';
+    else if (w.ok)   ws.innerHTML = w.widgetOk
+      ? '<span class="dot ok"></span> Downloads OK'
+      : '<span class="dot ok"></span> Downloads OK (widget API failing, pin page working)';
     else if (w.fails < (w.failsToAlert || 2))
-                     ws.innerHTML = `<span class="dot warn"></span> Widget API: ${why}, retrying`;
-    else             ws.innerHTML = `<span class="dot down"></span> Widget API DOWN${w.rateLimited ? ' (rate-limited)' : ''} since ${esc(when(w.downSince))}`;
+                     ws.innerHTML = `<span class="dot warn"></span> Downloads: ${why}, retrying`;
+    else             ws.innerHTML = `<span class="dot down"></span> Downloads DOWN${w.rateLimited ? ' (rate-limited)' : ''} since ${esc(when(w.downSince))}`;
   }
 }
 

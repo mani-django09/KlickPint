@@ -1150,6 +1150,23 @@ async function fetchViaWidget(pinId) {
   return result;
 }
 
+// ── oEmbed (image-only last resort) ────────────────────────────────────────
+// Pinterest's public oEmbed endpoint answers logged-out requests with the
+// pin's title and a 236x thumbnail (no video, nothing that tells a video pin
+// from an image pin). A bad or deleted pin gets HTTP 400.
+async function fetchViaOEmbed(pinId) {
+  const resp = await withRetry(() =>
+    axios.get('https://www.pinterest.com/oembed.json', {
+      params : { url: `https://www.pinterest.com/pin/${pinId}/` },
+      timeout: 8000,
+      headers: { 'User-Agent': randomUA(), 'Accept': 'application/json' },
+    })
+  );
+  const d = resp.data || {};
+  const thumb = typeof d.thumbnail_url === 'string' && PINIMG_RE.test(d.thumbnail_url) ? d.thumbnail_url : '';
+  return { title: decodeEntities(d.title || '').trim(), thumbnail: thumb };
+}
+
 // ── Image / GIF pins ───────────────────────────────────────────────────────
 function extFromUrl(url, fallback) {
   const m = String(url).split('?')[0].match(/\.([a-z0-9]{2,4})$/i);
@@ -1300,9 +1317,6 @@ async function getPinInfo(rawUrl) {
     if (e.code !== 'API_SKIPPED') console.warn('[API fail]', e.message);
     tm.apiFail = Date.now() - t0 - tm.resolve;
     const th = Date.now();
-    // Started alongside the HTML scrape, not after it: the scrape currently
-    // comes back empty for every pin, and waiting on it first added ~2s.
-    const widgetP = fetchViaWidget(pinId).then(w => ({ w }), err => ({ err }));
     try {
       const scraped = await fetchViaHTML(cleanUrl);
       qualities = scraped.videos;
@@ -1325,12 +1339,16 @@ async function getPinInfo(rawUrl) {
     }
     tm.html = Date.now() - th;
 
-    // Both above came back empty: try the public widget endpoint.
+    // HTML came back empty: try the public widget endpoint. Only now, not in
+    // parallel with the scrape: since mid-Dec 2026 the scrape finds the media
+    // for most pins, and asking the widget on every lookup anyway used up its
+    // rate limit (HTTP 429) for the lookups that really needed it.
+    let widgetAnswered = false;
     if (!qualities.length) {
       const tw = Date.now();
       try {
-        const { w, err } = await widgetP;
-        if (err) throw err;
+        const w = await fetchViaWidget(pinId);
+        widgetAnswered = true;
         title = w.title || title;
         if (w.videos.length) {
           qualities = w.videos;
@@ -1352,6 +1370,32 @@ async function getPinInfo(rawUrl) {
         console.error('[Widget fail]', e3.message);
       }
       tm.widget = Date.now() - tw;
+    }
+
+    // Last resort, only when the widget could not answer at all (429,
+    // timeout): oEmbed is a separate endpoint with its own limit. It gives
+    // a 236x thumbnail of the pin, which findOriginalImage() turns into the
+    // original. It says nothing about video, so a video pin that reaches
+    // this point gets its cover image; if the widget did answer, it already
+    // decided whether this pin is a video and oEmbed adds nothing.
+    if (!qualities.length && !widgetAnswered) {
+      const to = Date.now();
+      try {
+        const o = await fetchViaOEmbed(pinId);
+        if (o.thumbnail) {
+          thumbnail = o.thumbnail;
+          title     = o.title || title;
+          const img = await findOriginalImage(o.thumbnail);
+          qualities = img.qualities;
+          mediaType = img.mediaType;
+          if (!o.title) title = mediaType === 'gif' ? 'Pinterest GIF' : 'Pinterest Image';
+          console.log(`[oEmbed] pin/${pinId} served from oEmbed`);
+          recordPinterestSuccess();
+        }
+      } catch (e4) {
+        console.error('[oEmbed fail]', e4.message);
+      }
+      tm.oembed = Date.now() - to;
     }
   }
 
@@ -1557,9 +1601,11 @@ app.get('/api/download', (req, res, next) => req.query.proxy === '1' ? proxyLimi
 app.get('/api/health', (_, res) => res.json({
   status     : 'OK',
   pinterestOk: pinterestOk(),
-  // false once the scheduled widget API check fails (see WIDGET API HEALTH
-  // CHECK below). An uptime monitor can alert on this keyword.
-  widgetOk   : widgetHealth.ok,
+  // false once the scheduled check finds neither the pin page nor the widget
+  // API delivering pin data (see DOWNLOAD HEALTH CHECK below); widgetOk is the
+  // widget alone. An uptime monitor can alert on downloadsOk.
+  downloadsOk: downloadHealth.ok,
+  widgetOk   : downloadHealth.widgetOk,
 }));
 
 app.get('/api/stats', (req, res) => {
@@ -1656,7 +1702,7 @@ app.get('/api/admin/summary', requireAdmin, (req, res) => {
       failures    : pinterestHealth.failures,
       cooldownLeft: Math.max(0, Math.round((pinterestHealth.cooldownUntil - Date.now()) / 1000)),
     },
-    widgetHealth   : widgetHealthView(),
+    downloadHealth : downloadHealthView(),
   });
 });
 
@@ -1977,46 +2023,55 @@ app.use((err, _req, res, _next) => {
 });
 
 // ══════════════════════════════════════════════════════════════════
-//  WIDGET API HEALTH CHECK
-//  Since Dec 2026 the widget endpoint is the only source of pin data that
-//  works (see fetchViaWidget). If Pinterest closes it too, every lookup
-//  fails, and nothing else would tell us. So probe it on a timer with a few
-//  known public pins and alert on change:
-//    - the admin panel shows the state next to "Pinterest OK",
-//    - /api/health carries widgetOk for an external uptime monitor,
-//    - an email goes to CONTACT_TO when it breaks and again when it
-//      recovers (only if SMTP is configured).
-//  A kind (image/video) passes if ANY of its pins passes, so one pin being
-//  deleted doesn't raise a false alarm. Alerts need WIDGET_FAILS_TO_ALERT
-//  failed checks in a row, so one blip doesn't either.
+//  DOWNLOAD HEALTH CHECK
+//  Since Dec 2026 the internal API answers 403 to logged-out requests, so
+//  every lookup depends on the pin page HTML and, when that comes back
+//  empty, the widget endpoint (see getPinInfo). If Pinterest closes both,
+//  every lookup fails and nothing else would tell us. So probe both on a
+//  timer with a few known public pins:
+//    - the admin panel shows downloads as OK while either source works,
+//      with each source's state on hover,
+//    - /api/health carries downloadsOk (and widgetOk, the widget alone)
+//      for an external uptime monitor,
+//    - an email goes to CONTACT_TO when downloads break and again when they
+//      recover (only if SMTP is configured).
+//  A source passes a kind (image/video) if ANY of its pins passes, so one
+//  pin being deleted doesn't raise a false alarm. Alerts need
+//  HEALTH_FAILS_TO_ALERT failed checks in a row, so one blip doesn't either.
 // ══════════════════════════════════════════════════════════════════
 const pinList = (v, d) => (v || d).split(',').map(s => s.trim()).filter(s => /^\d{6,25}$/.test(s));
-const WIDGET_PROBES = {
+const HEALTH_PROBES = {
   image: pinList(process.env.HEALTH_IMAGE_PINS, '877146464949469731,802696333628620257,704039354295868213'),
   video: pinList(process.env.HEALTH_VIDEO_PINS, '603271312643562096'),
 };
-const WIDGET_CHECK_MS       = Math.max(1, Number(process.env.HEALTH_CHECK_MIN) || 20) * 60 * 1000;
-const WIDGET_FAILS_TO_ALERT = 2;
+const HEALTH_CHECK_MS       = Math.max(1, Number(process.env.HEALTH_CHECK_MIN) || 20) * 60 * 1000;
+const HEALTH_FAILS_TO_ALERT = 2;
 
-const widgetHealth = {
+const downloadHealth = {
   ok          : true,    // assume fine until a check says otherwise
+  widgetOk    : true,    // the widget source on its own
   checkedAt   : 0,
   lastOkAt    : 0,
   downSince   : 0,
   fails       : 0,       // consecutive failed checks
   alerted     : false,   // a "down" email/alert is outstanding
-  detail      : {},      // per kind: { ok, pin, error }
+  detail      : {},      // per kind: { ok, html, widget, error, rateLimited }
 };
 
-// rateLimited: every pin of this kind failed with HTTP 429, so Pinterest is
-// throttling us rather than refusing or changing the endpoint.
-async function probeKind(kind) {
+const HEALTH_SOURCES = {
+  html  : (pinId) => fetchViaHTML(`https://www.pinterest.com/pin/${pinId}/`),
+  widget: fetchViaWidget,
+};
+
+// One source, one kind. rateLimited: every pin failed with HTTP 429, so
+// Pinterest is throttling us rather than refusing or changing the source.
+async function probeSource(source, kind) {
   let lastErr = 'no pin configured';
-  let all429  = WIDGET_PROBES[kind].length > 0;
-  for (const pinId of WIDGET_PROBES[kind]) {
+  let all429  = HEALTH_PROBES[kind].length > 0;
+  for (const pinId of HEALTH_PROBES[kind]) {
     try {
-      const w = await fetchViaWidget(pinId);
-      if (kind === 'video' ? w.videos.length > 0 : !!w.thumbnail) return { ok: true, pin: pinId };
+      const r = await HEALTH_SOURCES[source](pinId);
+      if (kind === 'video' ? r.videos.length > 0 : !!r.thumbnail) return { ok: true, pin: pinId };
       lastErr = `pin ${pinId}: no ${kind} in response`;
       all429  = false;
     } catch (e) {
@@ -2025,6 +2080,17 @@ async function probeKind(kind) {
     }
   }
   return { ok: false, error: lastErr, rateLimited: all429 };
+}
+
+// A kind works if either source delivers it.
+async function probeKind(kind) {
+  const [html, widget] = await Promise.all([probeSource('html', kind), probeSource('widget', kind)]);
+  const ok = html.ok || widget.ok;
+  return {
+    ok, html, widget,
+    error      : ok ? undefined : `page: ${html.error}; widget: ${widget.error}`,
+    rateLimited: !ok && html.rateLimited && widget.rateLimited,
+  };
 }
 
 async function sendOpsMail(subject, lines) {
@@ -2046,71 +2112,77 @@ async function sendOpsMail(subject, lines) {
   }
 }
 
-async function checkWidgetHealth() {
+const srcState = (r) => r.ok ? 'OK' : r.error;
+
+async function checkDownloadHealth() {
   const [image, video] = await Promise.all([probeKind('image'), probeKind('video')]);
   const now = Date.now();
   const ok  = image.ok && video.ok;
-  const wasOk = widgetHealth.ok;
-  Object.assign(widgetHealth, { ok, checkedAt: now, detail: { image, video } });
+  const wasOk = downloadHealth.ok;
+  const widgetOk = image.widget.ok && video.widget.ok;
+  if (widgetOk !== downloadHealth.widgetOk)
+    console.log(`[Health] widget source ${widgetOk ? 'working again' : 'failing'}`);
+  Object.assign(downloadHealth, { ok, widgetOk, checkedAt: now, detail: { image, video } });
 
   if (ok) {
-    widgetHealth.lastOkAt = now;
-    widgetHealth.fails    = 0;
-    if (!wasOk) console.log('[Health] widget API is working again');
-    if (widgetHealth.alerted) {
-      widgetHealth.alerted = false;
-      const mins = Math.round((now - widgetHealth.downSince) / 60000);
+    downloadHealth.lastOkAt = now;
+    downloadHealth.fails    = 0;
+    if (!wasOk) console.log('[Health] downloads are working again');
+    if (downloadHealth.alerted) {
+      downloadHealth.alerted = false;
+      const mins = Math.round((now - downloadHealth.downSince) / 60000);
       await sendOpsMail('Pinterest downloads working again', [
-        `The Pinterest widget API is answering again (down for about ${mins} min).`,
+        `Pin data is coming through again (broken for about ${mins} min).`,
         `Checked at ${new Date(now).toISOString()}.`,
       ]);
     }
-    widgetHealth.downSince = 0;
+    downloadHealth.downSince = 0;
     return;
   }
 
-  widgetHealth.fails++;
-  if (!widgetHealth.downSince) widgetHealth.downSince = now;
-  const why = [image, video].filter(r => !r.ok).map(r => r.error).join('; ');
-  console.warn(`[Health] widget check failed (${widgetHealth.fails} in a row): ${why}`);
+  downloadHealth.fails++;
+  if (!downloadHealth.downSince) downloadHealth.downSince = now;
+  const why = [image, video].filter(r => !r.ok).map(r => r.error).join(' | ');
+  console.warn(`[Health] download check failed (${downloadHealth.fails} in a row): ${why}`);
 
-  if (widgetHealth.fails >= WIDGET_FAILS_TO_ALERT && !widgetHealth.alerted) {
-    widgetHealth.alerted = true;
+  if (downloadHealth.fails >= HEALTH_FAILS_TO_ALERT && !downloadHealth.alerted) {
+    downloadHealth.alerted = true;
     await sendOpsMail('Pinterest downloads may be broken', [
-      'The health check could not get pin data from the Pinterest widget API',
-      `${widgetHealth.fails} times in a row. This is currently the only working`,
-      'source of pin data, so downloads on klickpint.online are probably failing.',
+      'The health check could not get pin data from either the pin page or',
+      `the widget API, ${downloadHealth.fails} times in a row. Downloads on`,
+      'klickpint.online are probably failing.',
       '',
-      `Image check: ${image.ok ? 'OK' : image.error}`,
-      `Video check: ${video.ok ? 'OK' : video.error}`,
-      `Failing since: ${new Date(widgetHealth.downSince).toISOString()}`,
-      `Last success: ${widgetHealth.lastOkAt ? new Date(widgetHealth.lastOkAt).toISOString() : 'none since restart'}`,
+      `Image: page ${srcState(image.html)}; widget ${srcState(image.widget)}`,
+      `Video: page ${srcState(video.html)}; widget ${srcState(video.widget)}`,
+      `Failing since: ${new Date(downloadHealth.downSince).toISOString()}`,
+      `Last success: ${downloadHealth.lastOkAt ? new Date(downloadHealth.lastOkAt).toISOString() : 'none since restart'}`,
       '',
       'You will get another email when it recovers.',
     ]);
   }
 }
 
-function runWidgetCheck() {
-  checkWidgetHealth().catch(e => console.error('[Health] check crashed:', e.message));
+function runHealthCheck() {
+  checkDownloadHealth().catch(e => console.error('[Health] check crashed:', e.message));
 }
-setTimeout(runWidgetCheck, 60 * 1000).unref();          // first check 1 min after start
-setInterval(runWidgetCheck, WIDGET_CHECK_MS).unref();
+setTimeout(runHealthCheck, 60 * 1000).unref();          // first check 1 min after start
+setInterval(runHealthCheck, HEALTH_CHECK_MS).unref();
 
-function widgetHealthView() {
-  const failed = Object.values(widgetHealth.detail).filter(d => d && !d.ok);
+function downloadHealthView() {
+  const failed = Object.values(downloadHealth.detail).filter(d => d && !d.ok);
   return {
-    ok       : widgetHealth.ok,
+    ok       : downloadHealth.ok,
+    widgetOk : downloadHealth.widgetOk,
     // The panel shows a warning, not DOWN, until this many checks in a row
     // have failed: the same bar the alert email uses.
-    failsToAlert: WIDGET_FAILS_TO_ALERT,
+    failsToAlert: HEALTH_FAILS_TO_ALERT,
     rateLimited : failed.length > 0 && failed.every(d => d.rateLimited),
-    checked  : widgetHealth.checkedAt > 0,
-    checkedAt: widgetHealth.checkedAt || null,
-    lastOkAt : widgetHealth.lastOkAt || null,
-    downSince: widgetHealth.downSince || null,
-    fails    : widgetHealth.fails,
-    detail   : widgetHealth.detail,
+    checked  : downloadHealth.checkedAt > 0,
+    checkedAt: downloadHealth.checkedAt || null,
+    lastOkAt : downloadHealth.lastOkAt || null,
+    downSince: downloadHealth.downSince || null,
+    fails    : downloadHealth.fails,
+    detail   : downloadHealth.detail,
     emailConfigured: !!(mailer && CONTACT_TO),
   };
 }
